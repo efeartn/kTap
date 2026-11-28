@@ -19,6 +19,8 @@ use ktap::security::auditor::audit_profile;
 use ktap::security::integrity::{load_profile_secure, save_profile_secure};
 use ktap::ui::app::KTapApp;
 use ktap::ui::installer_window::{InstallerMode, InstallerWindow};
+use ktap::ui::theme::init_windows_app_user_model_id;
+use ktap::updater::execute_windows_update_swap;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -86,6 +88,21 @@ struct Cli {
     /// Print the Linux Wayland udev permission setup command for /dev/uinput and exit.
     #[arg(long)]
     wayland_setup: bool,
+
+    #[arg(long, hide = true)]
+    finish_update: bool,
+
+    #[arg(long, hide = true)]
+    wait_pid: Option<u32>,
+
+    #[arg(long, hide = true)]
+    target_exe: Option<PathBuf>,
+
+    #[arg(long, hide = true)]
+    source_exe: Option<PathBuf>,
+
+    #[arg(long, hide = true)]
+    cleanup_update: Option<PathBuf>,
 }
 
 #[cfg(target_os = "windows")]
@@ -199,10 +216,43 @@ fn run_cli_mode(cli: &Cli) -> i32 {
 }
 
 fn main() {
+    init_windows_app_user_model_id();
     let has_args = std::env::args_os().nth(1).is_some();
     attach_parent_console_if_needed(has_args);
 
     let cli = Cli::parse();
+
+    if let Some(ref stale) = cli.cleanup_update {
+        let is_temp_stage = stale
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.ends_with(".new") || n.ends_with(".old") || n.ends_with(".staging"));
+        if is_temp_stage && stale.is_file() {
+            for _ in 0..10 {
+                if std::fs::remove_file(stale).is_ok() || !stale.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
+
+    if cli.finish_update {
+        let Some(ref target) = cli.target_exe else {
+            eprintln!("Error: --target-exe is required with --finish-update");
+            std::process::exit(1);
+        };
+        let Some(ref source) = cli.source_exe else {
+            eprintln!("Error: --source-exe is required with --finish-update");
+            std::process::exit(1);
+        };
+        if let Err(e) = execute_windows_update_swap(source, target, cli.wait_pid.unwrap_or(0), true)
+        {
+            eprintln!("Update swap error: {e}");
+            std::process::exit(1);
+        }
+        std::process::exit(0);
+    }
 
     if cli.version {
         println!("kTap {}", full_version_label());

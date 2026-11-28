@@ -15,8 +15,7 @@ use ktap::engine::hotkeys::GlobalHotkeyManager;
 use ktap::engine::recorder::{MacroRecorder, RecorderConfig};
 use ktap::installer::{
     init_host_protection_snapshot, install_keyforge, is_protected_host_install_dir,
-    is_protected_host_shortcut, is_running_as_setup_installer, resolve_powershell_executable,
-    uninstall_keyforge,
+    is_protected_host_shortcut, is_running_as_setup_installer, uninstall_keyforge,
 };
 use ktap::models::action::{
     make_key_down, make_key_press, make_mouse_click, make_mouse_scroll, make_repeat_block,
@@ -37,7 +36,7 @@ use ktap::security::integrity::{
 };
 use ktap::security::validator::{validate_profile_complexity, validate_safe_file_path};
 use ktap::updater::{
-    build_windows_hotswap_command, build_windows_hotswap_script, extract_sha256_from_checksum_text,
+    build_windows_hotswap_command, execute_windows_update_swap, extract_sha256_from_checksum_text,
     get_platform_asset_candidates, is_version_newer, parse_release_payload_value, parse_semver,
     select_platform_asset, validate_https_url,
 };
@@ -110,6 +109,8 @@ fn test_actions_dsl_and_presets_roundtrip() {
         make_mouse_click(MouseButton::Left, ClickType::Single, Some(10), None, 25, "").is_err()
     );
     assert!(parse_quick_expression("Repeat 2 { Wait 10ms ").is_err());
+    assert!(parse_quick_expression("Press E }").is_err());
+    assert!(parse_quick_expression("Click )").is_err());
 
     // Presets
     let presets = get_builtin_presets();
@@ -401,16 +402,17 @@ fn test_updater_semver_assets_and_windows_hotswap() {
     let rel = parse_release_payload_value(&payload, "1.0.0", None).unwrap();
     assert!(rel.is_update_available);
 
-    // Non-destructive staged PowerShell hot-swap script check
-    let script = build_windows_hotswap_script(
+    // Non-destructive staged native Rust hot-swap verification (zero PowerShell)
+    let stage_bin = Path::new(r"C:\Users\O'Connor & Co\Programs\kTap\kTap.exe.new");
+    let cmd = build_windows_hotswap_command(
+        stage_bin,
         Path::new(r"C:\Users\O'Connor & Co\updates\kTap-Windows-x64.exe"),
         Path::new(r"C:\Users\O'Connor & Co\Programs\kTap\kTap.exe"),
         12345,
     )
     .unwrap();
-    assert!(script.contains("$StageExe"));
-    assert!(script.contains("Copy-Item -LiteralPath $NewBinary -Destination $StageExe"));
-    assert!(!script.contains("Remove-Item -LiteralPath $TargetExe"));
+    assert_eq!(cmd[1], "--finish-update");
+    assert!(cmd.iter().any(|a| a == "12345"));
 
     if cfg!(target_os = "windows") {
         let tmp = TempDir::new().unwrap();
@@ -424,42 +426,18 @@ fn test_updater_semver_assets_and_windows_hotswap() {
         std::fs::write(&target_exe, b"MZ-ORIG").unwrap();
         std::fs::write(&backup_exe, b"MZ-STALE-OLD").unwrap();
 
-        let ps_exe = resolve_powershell_executable();
-
         // Missing new binary must never delete TargetExe
-        let sc_missing = build_windows_hotswap_script(&new_bin, &target_exe, 999_999)
-            .unwrap()
-            .replace(
-                "Start-Process -FilePath $TargetExe -WorkingDirectory $WorkDir",
-                "Write-Output 'LAUNCHED'",
-            );
-        let out_missing = Command::new(&ps_exe)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &sc_missing])
-            .output()
-            .unwrap();
-        assert_eq!(out_missing.status.code(), Some(1));
+        let err_missing = execute_windows_update_swap(&new_bin, &target_exe, 0, false);
+        assert!(err_missing.is_err());
         assert_eq!(std::fs::read(&target_exe).unwrap(), b"MZ-ORIG");
 
-        // Happy path swaps cleanly and cleans .old / .new / NewBinary
-        std::fs::write(&new_bin, b"MZ-NEW-V300").unwrap();
-        let sc_ok = build_windows_hotswap_script(&new_bin, &target_exe, 999_999)
-            .unwrap()
-            .replace(
-                "Start-Process -FilePath $TargetExe -WorkingDirectory $WorkDir",
-                "Write-Output 'LAUNCHED'",
-            );
-        let out_ok = Command::new(&ps_exe)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &sc_ok])
-            .output()
-            .unwrap();
-        assert!(out_ok.status.success());
-        assert_eq!(std::fs::read(&target_exe).unwrap(), b"MZ-NEW-V300");
+        // Happy path swaps cleanly and cleans .old / .staging / source binary
+        std::fs::write(&new_bin, b"MZ-NEW-V100").unwrap();
+        execute_windows_update_swap(&new_bin, &target_exe, 0, false).unwrap();
+        assert_eq!(std::fs::read(&target_exe).unwrap(), b"MZ-NEW-V100");
         assert!(!backup_exe.exists());
-        assert!(!app_dir.join("kTap.exe.new").exists());
+        assert!(!app_dir.join("kTap.exe.staging").exists());
         assert!(!new_bin.exists());
-
-        let cmd = build_windows_hotswap_command(&target_exe, &target_exe, 42).unwrap();
-        assert!(cmd.iter().any(|a| a == "-EncodedCommand"));
     }
 }
 
@@ -566,4 +544,43 @@ fn test_linux_wayland_uinput_mapping_and_fallback() {
     assert_eq!(backend.get_cursor_pos(), (120, 240));
     backend.scroll(0, -3);
     backend.close();
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_native_com_shortcut_creation() {
+    use ktap::installer::create_windows_shortcut;
+    let tmp = TempDir::new().unwrap();
+    let target = tmp.path().join("kTap.exe");
+    let lnk = tmp.path().join("kTap.lnk");
+    std::fs::write(&target, b"MZ-TEST").unwrap();
+    assert!(create_windows_shortcut(&lnk, &target, "kTap Test Shortcut"));
+    assert!(lnk.is_file());
+    assert!(std::fs::metadata(&lnk).unwrap().len() > 0);
+}
+
+#[test]
+#[ignore = "Requires live internet access to api.github.com"]
+fn verify_live_tls_release_check() {
+    match ktap::updater::fetch_latest_release(Some("1.0.0"), None, 15.0) {
+        Ok(rel) => {
+            println!("LIVE_TLS_OK version={} name={}", rel.version, rel.name);
+        }
+        Err(err) => {
+            assert!(
+                !err.message.contains("no TLS backend"),
+                "TLS backend missing: {}",
+                err.message
+            );
+            println!(
+                "LIVE_TLS_HANDSHAKE_OK_NON200 reason={} status={:?} msg={}",
+                err.reason, err.status_code, err.message
+            );
+            assert!(
+                matches!(err.status_code, Some(403 | 429)),
+                "Unexpected updater error: {}",
+                err.message
+            );
+        }
+    }
 }

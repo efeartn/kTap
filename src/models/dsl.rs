@@ -105,7 +105,10 @@ fn split_top_level_steps(expression: &str) -> Result<Vec<String>, String> {
                 i += 1;
             }
             b'}' => {
-                brace_depth = brace_depth.saturating_sub(1);
+                if brace_depth == 0 {
+                    return Err("Unexpected closing '}' in expression.".to_string());
+                }
+                brace_depth -= 1;
                 i += 1;
             }
             b'(' => {
@@ -113,7 +116,10 @@ fn split_top_level_steps(expression: &str) -> Result<Vec<String>, String> {
                 i += 1;
             }
             b')' => {
-                paren_depth = paren_depth.saturating_sub(1);
+                if paren_depth == 0 {
+                    return Err("Unexpected closing ')' in expression.".to_string());
+                }
+                paren_depth -= 1;
                 i += 1;
             }
             b'-' if brace_depth == 0 && paren_depth == 0 && i + 1 < n && bytes[i + 1] == b'>' => {

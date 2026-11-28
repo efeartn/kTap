@@ -47,7 +47,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
         <li><b>Two Synchronized Modes:</b> Switch seamlessly between <b>Simple</b> (Key Repeater &amp; Quick Sequence) and <b>Studio</b> (4-card hero strip + timeline) with live bidirectional profile, timing, and repeat-mode sync.</li>
         <li><b>Click-to-Bind Key Capture &amp; Speed Presets:</b> Click <b>Bind Key</b> to capture any physical key or modifier combo (e.g. <code>Ctrl+Shift+F</code> or <code>Cmd+C</code>), pick highlighted speed presets (<code>25ms–500ms</code>), or toggle humanized timing variance (<code>±10%</code>).</li>
         <li><b>Fast Step Filtering &amp; Shortcuts:</b> Filter by <b>Keys</b>, <b>Waits</b>, or <b>Mouse</b>, press <code>/</code> to search (<code>Esc</code> or <code>×</code> to clear), and edit visible rows safely with <code>Del</code>, <code>Ctrl+D</code> / <code>⌘D</code>, <code>Space</code>, and <code>Alt+Up/Dn</code>.</li>
-        <li><b>Native Rust Performance:</b> Compiled 100% in native Rust (<code>eframe</code> / <code>egui</code> + <code>glow</code>) with pre-compiled execution plans, cached metrics, zero Python or WebView bloat, and a <b>5.58 MB</b> standalone Windows x64 executable (<code>5,848,576</code> bytes).</li>
+        <li><b>Native Rust Performance:</b> Compiled 100% in native Rust (<code>eframe</code> / <code>egui</code> + <code>glow</code>) with pre-compiled execution plans, cached metrics, zero Python or WebView bloat, and a compact standalone Windows x64 executable with embedded PE resources and native Win32 COM installation.</li>
       </ul>
     </td>
   </tr>
@@ -175,7 +175,7 @@ kTap injects live keyboard and mouse events, polls global hotkeys, and captures 
 
 | Feature / Guarantee | **kTap (`GPL-3.0`)** | **TinyTask** | **AutoHotkey** | **Paid Macro Tools** |
 | :--- | :---: | :---: | :---: | :---: |
-| **100% Free, Native Rust & Open Source** | ✅ Yes (`5.58 MB` single binary) | ❌ Closed binary | ✅ Yes | ❌ Paywalls / Bloat |
+| **100% Free, Native Rust & Open Source** | ✅ Yes (Compact single binary) | ❌ Closed binary | ✅ Yes | ❌ Paywalls / Bloat |
 | **Simple Key Repeater + Visual Studio** | ✅ Dual UI Modes | ❌ Record-only blob | ❌ Scripts only | ⚠️ Often split tiers |
 | **One-Line Sequence DSL Bar** | ✅ `Press E -> Wait 200ms -> Click` | ❌ No | ❌ Manual script | ❌ No |
 | **Humanized Random Jitter (`±ms`)** | ✅ Built into Wait steps | ❌ Fixed delays | ⚠️ Manual `Random()` | ❌ Rare |

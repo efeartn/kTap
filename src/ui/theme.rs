@@ -186,34 +186,89 @@ pub fn load_brand_texture(ctx: &Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("ktap_brand", color_image, egui::TextureOptions::LINEAR))
 }
 
-pub fn apply_windows_window_branding() {
+pub fn init_windows_app_user_model_id() {
     #[cfg(target_os = "windows")]
     unsafe {
-        use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
         use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-
         let app_id: Vec<u16> = "kTap.Studio.App.1\0".encode_utf16().collect();
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
+    }
+}
 
-        let hwnd = GetForegroundWindow();
-        if !hwnd.is_null() {
-            let dark: i32 = 1;
-            let res = DwmSetWindowAttribute(
-                hwnd,
-                20,
-                &dark as *const i32 as *const std::ffi::c_void,
-                std::mem::size_of::<i32>() as u32,
-            );
-            if res != 0 {
-                let _ = DwmSetWindowAttribute(
+pub fn apply_windows_window_branding() {
+    init_windows_app_user_model_id();
+
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, LoadImageW, SendMessageW,
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, WM_SETICON,
+        };
+
+        let icon_res_id = std::ptr::without_provenance::<u16>(1);
+        let hinstance = GetModuleHandleW(std::ptr::null());
+        let big_icon = if !hinstance.is_null() {
+            LoadImageW(hinstance, icon_res_id, IMAGE_ICON, 32, 32, LR_SHARED)
+        } else {
+            std::ptr::null_mut()
+        };
+        let small_icon = if !hinstance.is_null() {
+            LoadImageW(hinstance, icon_res_id, IMAGE_ICON, 16, 16, LR_SHARED)
+        } else {
+            std::ptr::null_mut()
+        };
+
+        struct BrandCtx {
+            pid: u32,
+            big_icon: *mut std::ffi::c_void,
+            small_icon: *mut std::ffi::c_void,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &*(lparam as *const BrandCtx);
+            let mut win_pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut win_pid);
+            if win_pid == ctx.pid && IsWindowVisible(hwnd) != 0 {
+                let dark: i32 = 1;
+                let res = DwmSetWindowAttribute(
                     hwnd,
-                    19,
+                    20,
                     &dark as *const i32 as *const std::ffi::c_void,
                     std::mem::size_of::<i32>() as u32,
                 );
+                if res != 0 {
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        19,
+                        &dark as *const i32 as *const std::ffi::c_void,
+                        std::mem::size_of::<i32>() as u32,
+                    );
+                }
+                if !ctx.big_icon.is_null() {
+                    SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, ctx.big_icon as isize);
+                }
+                if !ctx.small_icon.is_null() {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        ICON_SMALL as usize,
+                        ctx.small_icon as isize,
+                    );
+                }
             }
+            1
         }
+
+        let ctx = BrandCtx {
+            pid: GetCurrentProcessId(),
+            big_icon,
+            small_icon,
+        };
+        let _ = EnumWindows(Some(enum_proc), &ctx as *const BrandCtx as LPARAM);
     }
 }
 

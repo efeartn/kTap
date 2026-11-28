@@ -223,6 +223,8 @@ impl UpdateDialogState {
                 UpdateMsg::CheckErr(err) => {
                     self.is_checking = false;
                     self.status_title = "Update Check Failed".to_string();
+                    self.meta_text = "Could not reach GitHub Releases.".to_string();
+                    self.progress_text.clear();
                     self.error_text = err;
                 }
                 UpdateMsg::Progress(dl, total) => {
@@ -299,25 +301,28 @@ impl UpdateDialogState {
                 );
                 ui.add_space(8.0);
 
-                egui::Frame::none()
-                    .fill(BG_CARD)
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
-                    .rounding(Rounding::same(10.0))
-                    .inner_margin(egui::Margin::same(10.0))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(160.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&self.notes_text)
-                                            .size(12.0)
-                                            .color(TEXT_SECONDARY),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                    });
+                if !self.notes_text.is_empty() {
+                    egui::Frame::none()
+                        .fill(BG_CARD)
+                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(egui::Margin::same(10.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .max_height(160.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&self.notes_text)
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                        });
+                }
 
                 ui.add_space(8.0);
                 if self.is_downloading || self.progress_frac > 0.0 {

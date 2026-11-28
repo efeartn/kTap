@@ -517,12 +517,12 @@ impl KTapApp {
                     self.profile.repeat_duration_s = dur;
                 }
                 RepeatMode::Count => {
-                    let val: f64 = self
+                    let val: i64 = self
                         .repeat_val_str
                         .trim()
                         .parse()
                         .map_err(|_| "Repeat count must be an integer.".to_string())?;
-                    self.profile.repeat_count = val as i64;
+                    self.profile.repeat_count = val;
                 }
                 RepeatMode::Infinite => {}
             }
@@ -1187,6 +1187,7 @@ impl KTapApp {
             if dirty_at.elapsed() >= Duration::from_millis(80) {
                 self.ss_slider_dirty_at = None;
                 self.apply_simple_spammer_to_profile(false);
+                self.save_persistent_state();
             }
         }
 

@@ -2,11 +2,10 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "windows")]
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
 use serde_json::json;
 
 use crate::config::{get_config_dir, home_dir, is_test_binary_env};
@@ -171,43 +170,60 @@ pub fn is_running_as_setup_installer(argv0: Option<&str>) -> bool {
         .is_some_and(|stem| stem.contains("setup"))
 }
 
-fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
+#[cfg(windows)]
+fn resolve_windows_desktop_dir() -> Option<PathBuf> {
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 
-pub fn resolve_powershell_executable() -> String {
-    if !cfg!(windows) {
-        return "powershell.exe".to_string();
-    }
-    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
-    let candidate = PathBuf::from(sys_root)
-        .join("System32")
-        .join("WindowsPowerShell")
-        .join("v1.0")
-        .join("powershell.exe");
-    if candidate.is_file() {
-        candidate.to_string_lossy().to_string()
-    } else {
-        "powershell.exe".to_string()
-    }
-}
+    const FOLDERID_DESKTOP_GUID: GUID = GUID {
+        data1: 0xB4BF_CC3A,
+        data2: 0xDB2C,
+        data3: 0x424C,
+        data4: [0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41],
+    };
 
-fn encode_ps_utf16le(script: &str) -> String {
-    let mut bytes = Vec::with_capacity(script.len() * 2);
-    for unit in script.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    let hr =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_DESKTOP_GUID, 0, std::ptr::null_mut(), &mut raw) };
+    if hr < 0 || raw.is_null() {
+        return None;
     }
-    B64.encode(&bytes)
+    let mut len = 0usize;
+    unsafe {
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(raw, len);
+        let path_str = String::from_utf16_lossy(slice);
+        CoTaskMemFree(raw as *const std::ffi::c_void);
+        if path_str.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path_str))
+        }
+    }
 }
 
 pub fn get_windows_shortcut_paths() -> (PathBuf, PathBuf) {
-    let desktop = std::env::var("USERPROFILE")
+    #[cfg(windows)]
+    let desktop_dir = resolve_windows_desktop_dir().unwrap_or_else(|| {
+        std::env::var("USERPROFILE")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(home_dir)
+            .join("Desktop")
+    });
+    #[cfg(not(windows))]
+    let desktop_dir = std::env::var("USERPROFILE")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(home_dir)
-        .join("Desktop")
-        .join("kTap.lnk");
+        .join("Desktop");
+
+    let desktop = desktop_dir.join("kTap.lnk");
 
     let roaming = std::env::var("APPDATA")
         .ok()
@@ -238,8 +254,16 @@ fn get_macos_shortcut_path() -> PathBuf {
     home_dir().join("Desktop").join("kTap")
 }
 
-fn create_windows_shortcut(shortcut_path: &Path, target_exe: &Path, description: &str) -> bool {
-    if !cfg!(windows) || is_protected_host_shortcut(shortcut_path) {
+#[cfg(windows)]
+pub fn create_windows_shortcut(shortcut_path: &Path, target_exe: &Path, description: &str) -> bool {
+    use std::ffi::c_void;
+    use windows_sys::core::GUID;
+    use windows_sys::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+
+    if is_protected_host_shortcut(shortcut_path) {
         return false;
     }
     if let Some(parent) = shortcut_path.parent() {
@@ -247,60 +271,113 @@ fn create_windows_shortcut(shortcut_path: &Path, target_exe: &Path, description:
             return false;
         }
     }
-    let ps_script = [
-        "$ErrorActionPreference = 'Stop'".to_string(),
-        "$ws = New-Object -ComObject WScript.Shell".to_string(),
-        format!(
-            "$sc = $ws.CreateShortcut({})",
-            ps_quote(&shortcut_path.to_string_lossy())
-        ),
-        format!(
-            "$sc.TargetPath = {}",
-            ps_quote(&target_exe.to_string_lossy())
-        ),
-        format!(
-            "$sc.WorkingDirectory = {}",
-            ps_quote(
-                &target_exe
-                    .parent()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            )
-        ),
-        format!(
-            "$sc.IconLocation = {}",
-            ps_quote(&format!("{},0", target_exe.to_string_lossy()))
-        ),
-        format!("$sc.Description = {}", ps_quote(description)),
-        "$sc.Save()".to_string(),
-    ]
-    .join("\n");
 
-    let encoded = encode_ps_utf16le(&ps_script);
-    let mut cmd = Command::new(resolve_powershell_executable());
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        &encoded,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    const CLSID_SHELL_LINK: GUID = GUID {
+        data1: 0x0002_1401,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const IID_ISHELL_LINK_W: GUID = GUID {
+        data1: 0x0002_14F9,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
+    const IID_IPERSIST_FILE: GUID = GUID {
+        data1: 0x0000_010B,
+        data2: 0x0000,
+        data3: 0x0000,
+        data4: [0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46],
+    };
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    #[repr(C)]
+    struct ComRaw {
+        vtbl: *const *const c_void,
     }
 
-    match cmd.status() {
-        Ok(status) => status.success() && shortcut_path.exists(),
-        Err(_) => false,
+    unsafe {
+        let init_hr = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        // S_OK (0) or S_FALSE (1) require matching CoUninitialize; RPC_E_CHANGED_MODE (0x80010106) means already initialized with another model.
+        let need_uninit = init_hr == 0 || init_hr == 1;
+
+        let mut shell_link_ptr: *mut c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(
+            &CLSID_SHELL_LINK,
+            std::ptr::null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_ISHELL_LINK_W,
+            &mut shell_link_ptr,
+        );
+        if hr < 0 || shell_link_ptr.is_null() {
+            if need_uninit {
+                CoUninitialize();
+            }
+            return false;
+        }
+
+        let sl = shell_link_ptr as *mut ComRaw;
+        let sl_vtbl = (*sl).vtbl;
+        let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+            std::mem::transmute(*sl_vtbl.add(0));
+        let release_sl: unsafe extern "system" fn(*mut c_void) -> u32 =
+            std::mem::transmute(*sl_vtbl.add(2));
+        let set_description: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+            std::mem::transmute(*sl_vtbl.add(7));
+        let set_working_dir: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+            std::mem::transmute(*sl_vtbl.add(9));
+        let set_icon_location: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
+            std::mem::transmute(*sl_vtbl.add(17));
+        let set_path: unsafe extern "system" fn(*mut c_void, *const u16) -> i32 =
+            std::mem::transmute(*sl_vtbl.add(20));
+
+        let target_str = target_exe.to_string_lossy();
+        let work_dir_str = target_exe
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let target_w = to_wide_null(&target_str);
+        let work_w = to_wide_null(&work_dir_str);
+        let desc_w = to_wide_null(description);
+        let lnk_w = to_wide_null(&shortcut_path.to_string_lossy());
+
+        let mut ok = set_path(shell_link_ptr, target_w.as_ptr()) >= 0
+            && set_working_dir(shell_link_ptr, work_w.as_ptr()) >= 0
+            && set_description(shell_link_ptr, desc_w.as_ptr()) >= 0
+            && set_icon_location(shell_link_ptr, target_w.as_ptr(), 0) >= 0;
+
+        let mut persist_ptr: *mut c_void = std::ptr::null_mut();
+        if ok
+            && qi(shell_link_ptr, &IID_IPERSIST_FILE, &mut persist_ptr) >= 0
+            && !persist_ptr.is_null()
+        {
+            let pf = persist_ptr as *mut ComRaw;
+            let pf_vtbl = (*pf).vtbl;
+            let release_pf: unsafe extern "system" fn(*mut c_void) -> u32 =
+                std::mem::transmute(*pf_vtbl.add(2));
+            let save_pf: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
+                std::mem::transmute(*pf_vtbl.add(6));
+            ok = save_pf(persist_ptr, lnk_w.as_ptr(), 1) >= 0;
+            release_pf(persist_ptr);
+        } else {
+            ok = false;
+        }
+
+        release_sl(shell_link_ptr);
+        if need_uninit {
+            CoUninitialize();
+        }
+        ok && shortcut_path.exists()
     }
+}
+
+#[cfg(not(windows))]
+pub fn create_windows_shortcut(
+    _shortcut_path: &Path,
+    _target_exe: &Path,
+    _description: &str,
+) -> bool {
+    false
 }
 
 #[cfg(target_os = "windows")]
@@ -445,46 +522,41 @@ fn create_linux_desktop_entry(
     entry_path.exists()
 }
 
+fn notify_windows_shell_icons_changed() {
+    #[cfg(target_os = "windows")]
+    if !is_test_binary_env() {
+        unsafe {
+            use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+            SHChangeNotify(
+                SHCNE_ASSOCCHANGED as i32,
+                SHCNF_IDLIST,
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+        }
+    }
+}
+
 fn spawn_windows_dir_cleanup(target_dir: &Path) {
-    let ps_script = [
-        "$ErrorActionPreference = 'SilentlyContinue'".to_string(),
-        "Start-Sleep -Milliseconds 1200".to_string(),
-        format!("$dir = {}", ps_quote(&target_dir.to_string_lossy())),
-        "for ($i = 0; $i -lt 30; $i++) {".to_string(),
-        "    if (-not (Test-Path -LiteralPath $dir)) { break }".to_string(),
-        "    Remove-Item -LiteralPath $dir -Recurse -Force".to_string(),
-        "    if (-not (Test-Path -LiteralPath $dir)) { break }".to_string(),
-        "    Start-Sleep -Milliseconds 300".to_string(),
-        "}".to_string(),
-    ]
-    .join("\n");
-
-    let encoded = encode_ps_utf16le(&ps_script);
-    let mut cmd = Command::new(resolve_powershell_executable());
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-EncodedCommand",
-        &encoded,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
-    }
 
-    let _ = cmd.spawn();
+        let dir_clean = target_dir.to_string_lossy().replace('"', "");
+        let raw_args = format!("/C timeout /T 2 /NOBREAK >NUL & rmdir /S /Q \"{dir_clean}\"");
+        let mut cmd = Command::new("cmd.exe");
+        cmd.raw_arg(raw_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        let _ = cmd.spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = target_dir;
 }
 
 /// Install KeyForge standalone binary into `install_dir` and register shortcuts/uninstaller.
@@ -618,6 +690,10 @@ pub fn install_keyforge(
     std::fs::write(&manifest_path, text)
         .map_err(|e| format!("Failed to write install_manifest.json: {e}"))?;
 
+    if cfg!(target_os = "windows") && (desktop_created.is_some() || start_menu_created.is_some()) {
+        notify_windows_shell_icons_changed();
+    }
+
     Ok(InstallManifest {
         version: VERSION.to_string(),
         installed_exe,
@@ -689,6 +765,9 @@ pub fn uninstall_keyforge(
 
     if is_default_target {
         unregister_windows_uninstaller();
+    }
+    if cfg!(target_os = "windows") {
+        notify_windows_shell_icons_changed();
     }
 
     if purge_user_data {

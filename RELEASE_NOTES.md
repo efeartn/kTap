@@ -15,7 +15,8 @@
 - **Floating Always-on-Top Mini-HUD**: Compact control pill with live cycle counter, Start/Stop (`F6`), Panic (`F12`), and one-click Expand.
 
 ### Performance, Safety & Security
-- **Pre-Compiled Execution Plans (`compile_actions`)**: Resolves key combos once per macro run before entering the repeat loop, paired with O(1) cached UI metrics and a **5.58 MB** (`5,848,576` bytes) standalone Windows x64 binary.
+- **Pre-Compiled Execution Plans (`compile_actions`)**: Resolves key combos once per macro run before entering the repeat loop, paired with O(1) cached UI metrics in a compact standalone native executable.
+- **Native Windows COM & Rust Update Architecture**: Uses direct Win32 COM (`IShellLinkW`), UAC/DPI manifest, embedded PE icons, `EnumWindows` + `WM_SETICON` window branding, `rustls` + native-certs HTTPS TLS, and pure Rust staged hot-swap updates without PowerShell scripts.
 - **Cryptographic Profiles & Static Auditor**: Signed `.ktap.json` (`ktap-v1`, with legacy `.kfmacro.json` compatibility) verified with constant-time `SHA-256` (`subtle::ConstantTimeEq`), anti-DoS complexity limits, `KT-SEC-001..005` static security checks, and `EmergencyInputSanitizer` stuck-key release on panic abort.
 - **Per-User Setup Installer & SHA-256 Auto-Updater**: Zero-elevation install with native folder picker, config-preserving Uninstaller, automatic legacy KeyForge config migration, and HTTPS + SHA-256 verified staged hot-swap updates.
 

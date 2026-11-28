@@ -157,6 +157,26 @@ impl GlobalHotkeyManager {
         }
     }
 
+    fn modifier_vk_family(vk: u16) -> &'static [u16] {
+        match vk {
+            0x11 => &[0x11, 0xA2, 0xA3], // Ctrl
+            0x10 => &[0x10, 0xA0, 0xA1], // Shift
+            0x12 => &[0x12, 0xA4, 0xA5], // Alt
+            0x5B => &[0x5B, 0x5C],       // Win / Super
+            _ => &[],
+        }
+    }
+
+    fn is_combo_vk_pressed(vk: u16, is_modifier: bool) -> bool {
+        if is_modifier {
+            let fam = Self::modifier_vk_family(vk);
+            if !fam.is_empty() {
+                return fam.iter().any(|&v| platform_get_async_key_state(v));
+            }
+        }
+        platform_get_async_key_state(vk)
+    }
+
     fn poll_loop(state: Arc<Mutex<HotkeyState>>, cv: Arc<Condvar>) {
         loop {
             let interval = {
@@ -192,7 +212,7 @@ impl GlobalHotkeyManager {
                     let mut all_pressed = platform_get_async_key_state(primary_vk);
                     if all_pressed && entry.vks.len() > 1 {
                         for &mod_vk in &entry.vks[..entry.vks.len() - 1] {
-                            if !platform_get_async_key_state(mod_vk) {
+                            if !Self::is_combo_vk_pressed(mod_vk, true) {
                                 all_pressed = false;
                                 break;
                             }

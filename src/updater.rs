@@ -9,15 +9,12 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use base64::engine::general_purpose::STANDARD as B64;
-use base64::Engine as _;
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use url::Url;
 
-use crate::installer::resolve_powershell_executable;
 use crate::VERSION;
 
 pub const DEFAULT_REPO: &str = "efeartn/kTap";
@@ -951,10 +948,6 @@ where
     res
 }
 
-fn ps_single_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
 fn validate_hotswap_path(path: &Path, label: &str) -> Result<String, String> {
     let raw = path.to_string_lossy().to_string();
     if raw.trim().is_empty() || raw.chars().any(|c| matches!(c, '\0' | '\r' | '\n')) {
@@ -963,139 +956,184 @@ fn validate_hotswap_path(path: &Path, label: &str) -> Result<String, String> {
     Ok(raw)
 }
 
-/// Build an injection-proof, non-destructive staged PowerShell hot-swap script for Windows.
-pub fn build_windows_hotswap_script(
+#[cfg(target_os = "windows")]
+fn wait_for_pid_exit_windows(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            let _ = WaitForSingleObject(handle, 30_000);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+/// Build arguments to launch a staged native kTap updater process without PowerShell.
+pub fn build_windows_hotswap_command(
+    stage_exe: &Path,
     new_binary: &Path,
     target_exe: &Path,
     app_pid: u32,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     if app_pid == 0 {
         return Err(format!(
             "app_pid must be a positive integer, got {app_pid}."
         ));
     }
-
+    let stage_str = validate_hotswap_path(stage_exe, "stage_exe")?;
     let new_bin_str = validate_hotswap_path(new_binary, "new_binary")?;
     let target_exe_str = validate_hotswap_path(target_exe, "target_exe")?;
-    let backup_exe_str = format!("{target_exe_str}.old");
-    let stage_exe_str = format!("{target_exe_str}.new");
 
-    let ps_new = ps_single_quote(&new_bin_str);
-    let ps_target = ps_single_quote(&target_exe_str);
-    let ps_backup = ps_single_quote(&backup_exe_str);
-    let ps_stage = ps_single_quote(&stage_exe_str);
-
-    Ok([
-        format!("$TargetPid = {app_pid}"),
-        format!("$NewBinary = {ps_new}"),
-        format!("$TargetExe = {ps_target}"),
-        format!("$BackupExe = {ps_backup}"),
-        format!("$StageExe = {ps_stage}"),
-        "$WorkDir = Split-Path -LiteralPath $TargetExe -Parent".to_string(),
-        String::new(),
-        "$Deadline = (Get-Date).AddSeconds(30)".to_string(),
-        "while ((Get-Date) -lt $Deadline) {".to_string(),
-        "    $proc = Get-Process -Id $TargetPid -ErrorAction SilentlyContinue".to_string(),
-        "    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $TargetExe })".to_string(),
-        "    if (($null -eq $proc) -and ($running.Count -eq 0)) { break }".to_string(),
-        "    Start-Sleep -Milliseconds 250".to_string(),
-        "}".to_string(),
-        String::new(),
-        "if ($NewBinary -eq $TargetExe) {".to_string(),
-        "    if (Test-Path -LiteralPath $TargetExe) {".to_string(),
-        "        Start-Process -FilePath $TargetExe -WorkingDirectory $WorkDir".to_string(),
-        "        exit 0".to_string(),
-        "    }".to_string(),
-        "    exit 1".to_string(),
-        "}".to_string(),
-        String::new(),
-        "if ((-not (Test-Path -LiteralPath $NewBinary)) -or ((Get-Item -LiteralPath $NewBinary).Length -le 0)) {".to_string(),
-        "    exit 1".to_string(),
-        "}".to_string(),
-        String::new(),
-        "if (Test-Path -LiteralPath $StageExe) {".to_string(),
-        "    Remove-Item -LiteralPath $StageExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "}".to_string(),
-        String::new(),
-        "$Swapped = $false".to_string(),
-        "for ($Attempt = 0; $Attempt -lt 15; $Attempt++) {".to_string(),
-        "    try {".to_string(),
-        "        Copy-Item -LiteralPath $NewBinary -Destination $StageExe -Force -ErrorAction Stop".to_string(),
-        "        if (-not (Test-Path -LiteralPath $StageExe)) { throw 'Staged binary copy failed' }".to_string(),
-        "        if ((Get-Item -LiteralPath $StageExe).Length -le 0) { throw 'Staged binary empty' }".to_string(),
-        "        if (Test-Path -LiteralPath $TargetExe) {".to_string(),
-        "            if (Test-Path -LiteralPath $BackupExe) {".to_string(),
-        "                Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "            }".to_string(),
-        "            Move-Item -LiteralPath $TargetExe -Destination $BackupExe -Force -ErrorAction Stop".to_string(),
-        "        }".to_string(),
-        "        Move-Item -LiteralPath $StageExe -Destination $TargetExe -Force -ErrorAction Stop".to_string(),
-        "        if ((Test-Path -LiteralPath $TargetExe) -and ((Get-Item -LiteralPath $TargetExe).Length -gt 0)) {".to_string(),
-        "            $Swapped = $true".to_string(),
-        "            break".to_string(),
-        "        }".to_string(),
-        "    } catch {".to_string(),
-        "        if ((-not (Test-Path -LiteralPath $TargetExe)) -and (Test-Path -LiteralPath $BackupExe)) {".to_string(),
-        "            Move-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "        }".to_string(),
-        "        Start-Sleep -Milliseconds 300".to_string(),
-        "    }".to_string(),
-        "}".to_string(),
-        String::new(),
-        "if (-not $Swapped) {".to_string(),
-        "    if (Test-Path -LiteralPath $StageExe) {".to_string(),
-        "        Remove-Item -LiteralPath $StageExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "    }".to_string(),
-        "    for ($Rollback = 0; $Rollback -lt 15; $Rollback++) {".to_string(),
-        "        if (Test-Path -LiteralPath $TargetExe) { break }".to_string(),
-        "        if (Test-Path -LiteralPath $BackupExe) {".to_string(),
-        "            Move-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "            if (-not (Test-Path -LiteralPath $TargetExe)) {".to_string(),
-        "                Copy-Item -LiteralPath $BackupExe -Destination $TargetExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "            }".to_string(),
-        "        }".to_string(),
-        "        Start-Sleep -Milliseconds 200".to_string(),
-        "    }".to_string(),
-        "    exit 1".to_string(),
-        "}".to_string(),
-        String::new(),
-        "if (Test-Path -LiteralPath $StageExe) {".to_string(),
-        "    Remove-Item -LiteralPath $StageExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "}".to_string(),
-        "if ((Test-Path -LiteralPath $TargetExe) -and (Test-Path -LiteralPath $BackupExe)) {".to_string(),
-        "    Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue".to_string(),
-        "}".to_string(),
-        "if ((Test-Path -LiteralPath $TargetExe) -and (Test-Path -LiteralPath $NewBinary) -and ($NewBinary -ne $TargetExe)) {".to_string(),
-        "    Remove-Item -LiteralPath $NewBinary -Force -ErrorAction SilentlyContinue".to_string(),
-        "}".to_string(),
-        String::new(),
-        "Start-Process -FilePath $TargetExe -WorkingDirectory $WorkDir".to_string(),
-    ]
-    .join("\n"))
+    Ok(vec![
+        stage_str,
+        "--finish-update".to_string(),
+        "--wait-pid".to_string(),
+        app_pid.to_string(),
+        "--target-exe".to_string(),
+        target_exe_str,
+        "--source-exe".to_string(),
+        new_bin_str,
+    ])
 }
 
-pub fn build_windows_hotswap_command(
-    new_binary: &Path,
+/// Perform non-destructive staged executable swap in pure native Rust (zero shell scripts).
+pub fn execute_windows_update_swap(
+    source_exe: &Path,
     target_exe: &Path,
-    app_pid: u32,
-) -> Result<Vec<String>, String> {
-    let script = build_windows_hotswap_script(new_binary, target_exe, app_pid)?;
-    let mut utf16_bytes = Vec::with_capacity(script.len() * 2);
-    for unit in script.encode_utf16() {
-        utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+    wait_pid: u32,
+    relaunch: bool,
+) -> Result<(), String> {
+    let _ = validate_hotswap_path(source_exe, "source_exe")?;
+    let target_str = validate_hotswap_path(target_exe, "target_exe")?;
+
+    #[cfg(target_os = "windows")]
+    wait_for_pid_exit_windows(wait_pid);
+    #[cfg(not(target_os = "windows"))]
+    let _ = wait_pid;
+
+    if source_exe == target_exe {
+        if !target_exe.is_file() {
+            return Err(format!(
+                "Target executable does not exist: {}",
+                target_exe.display()
+            ));
+        }
+        if relaunch {
+            let mut cmd = Command::new(target_exe);
+            if let Some(work_dir) = target_exe.parent() {
+                cmd.current_dir(work_dir);
+            }
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Failed to relaunch target binary: {e}"))?;
+        }
+        return Ok(());
     }
-    let encoded_cmd = B64.encode(&utf16_bytes);
-    Ok(vec![
-        resolve_powershell_executable(),
-        "-NoProfile".to_string(),
-        "-NonInteractive".to_string(),
-        "-WindowStyle".to_string(),
-        "Hidden".to_string(),
-        "-ExecutionPolicy".to_string(),
-        "Bypass".to_string(),
-        "-EncodedCommand".to_string(),
-        encoded_cmd,
-    ])
+
+    let meta = std::fs::metadata(source_exe)
+        .map_err(|_| format!("Update binary does not exist: {}", source_exe.display()))?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(format!(
+            "Update binary is missing or empty: {}",
+            source_exe.display()
+        ));
+    }
+
+    let backup_exe = PathBuf::from(format!("{target_str}.old"));
+    let staging_exe = PathBuf::from(format!("{target_str}.staging"));
+    if staging_exe.exists() {
+        let _ = std::fs::remove_file(&staging_exe);
+    }
+
+    let mut swapped = false;
+    for _attempt in 0..15 {
+        let attempt_res: Result<(), std::io::Error> = (|| {
+            std::fs::copy(source_exe, &staging_exe)?;
+            let staged_len = std::fs::metadata(&staging_exe)?.len();
+            if staged_len == 0 {
+                return Err(std::io::Error::other("staged copy is empty"));
+            }
+            if target_exe.exists() {
+                if backup_exe.exists() {
+                    let _ = std::fs::remove_file(&backup_exe);
+                }
+                std::fs::rename(target_exe, &backup_exe)?;
+            }
+            std::fs::rename(&staging_exe, target_exe)?;
+            if std::fs::metadata(target_exe).map(|m| m.len()).unwrap_or(0) > 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::other("promoted target is empty"))
+            }
+        })();
+
+        if attempt_res.is_ok() {
+            swapped = true;
+            break;
+        }
+        if !target_exe.exists() && backup_exe.exists() {
+            let _ = std::fs::rename(&backup_exe, target_exe);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    if !swapped {
+        if staging_exe.exists() {
+            let _ = std::fs::remove_file(&staging_exe);
+        }
+        for _rollback in 0..15 {
+            if target_exe.exists() {
+                break;
+            }
+            if backup_exe.exists()
+                && std::fs::rename(&backup_exe, target_exe).is_err()
+                && !target_exe.exists()
+            {
+                let _ = std::fs::copy(&backup_exe, target_exe);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        return Err("Failed to swap updated executable; rolled back safely.".to_string());
+    }
+
+    if staging_exe.exists() {
+        let _ = std::fs::remove_file(&staging_exe);
+    }
+    if target_exe.exists() && backup_exe.exists() {
+        let _ = std::fs::remove_file(&backup_exe);
+    }
+    let current_exe = std::env::current_exe().ok();
+    if target_exe.exists() && source_exe.exists() && current_exe.as_deref() != Some(source_exe) {
+        let _ = std::fs::remove_file(source_exe);
+    }
+
+    if relaunch {
+        let mut cmd = Command::new(target_exe);
+        if let Some(work_dir) = target_exe.parent() {
+            cmd.current_dir(work_dir);
+        }
+        if let Some(ref cur) = current_exe {
+            if cur != target_exe {
+                cmd.arg("--cleanup-update").arg(cur);
+            }
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to relaunch updated kTap: {e}"))?;
+    }
+
+    Ok(())
 }
 
 /// Replace the running compiled kTap executable with `new_binary` and relaunch cleanly.
@@ -1112,10 +1150,13 @@ pub fn apply_update_and_restart(new_binary: &Path, dry_run: bool) -> Result<Vec<
     let pid = std::process::id();
 
     if cfg!(target_os = "windows") {
-        let cmd = build_windows_hotswap_command(new_binary, &target_exe, pid)?;
+        let stage_exe = PathBuf::from(format!("{}.new", target_exe.to_string_lossy()));
+        let cmd = build_windows_hotswap_command(&stage_exe, new_binary, &target_exe, pid)?;
         if dry_run {
             return Ok(cmd);
         }
+        std::fs::copy(new_binary, &stage_exe)
+            .map_err(|e| format!("Failed to stage native updater binary: {e}"))?;
         let mut proc = Command::new(&cmd[0]);
         proc.args(&cmd[1..])
             .stdin(Stdio::null())
@@ -1126,11 +1167,10 @@ pub fn apply_update_and_restart(new_binary: &Path, dry_run: bool) -> Result<Vec<
             use std::os::windows::process::CommandExt;
             const DETACHED_PROCESS: u32 = 0x0000_0008;
             const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            proc.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+            proc.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
         }
         proc.spawn()
-            .map_err(|e| format!("Failed to spawn PowerShell updater: {e}"))?;
+            .map_err(|e| format!("Failed to spawn staged kTap updater: {e}"))?;
         return Ok(cmd);
     }
 
