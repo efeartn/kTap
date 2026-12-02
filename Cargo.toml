@@ -5,6 +5,11 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "kTap — Minimalist Native Rust Keyboard & Macro Sequence Studio and Live Input Recorder"
 repository = "https://github.com/efeartn/kTap"
+authors = ["kTap Contributors"]
+documentation = "https://github.com/efeartn/kTap#readme"
+readme = "README.md"
+keywords = ["macro", "automation", "keyboard", "hotkeys", "egui"]
+categories = ["gui", "command-line-utilities", "os"]
 build = "build.rs"
 
 [lib]

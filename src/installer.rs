@@ -434,6 +434,8 @@ fn register_windows_uninstaller(target_dir: &Path, installed_exe: &Path) -> bool
         set_sz("DisplayName", "kTap");
         set_sz("DisplayVersion", VERSION);
         set_sz("Publisher", "kTap Open Source");
+        set_sz("URLInfoAbout", "https://github.com/efeartn/kTap");
+        set_sz("HelpLink", "https://github.com/efeartn/kTap/issues");
         set_sz("DisplayIcon", &exe_s);
         set_sz("InstallLocation", &dir_s);
         set_sz("UninstallString", &format!("\"{exe_s}\" --uninstall"));
@@ -508,7 +510,7 @@ fn create_linux_desktop_entry(
         _ => String::new(),
     };
     let content = format!(
-        "[Desktop Entry]\nVersion=1.0\nType=Application\nName=kTap\nComment={description}\nExec=\"{}\"\n{icon_line}Terminal=false\nCategories=Utility;\n",
+        "[Desktop Entry]\nVersion=1.0\nType=Application\nName=kTap\nComment={description}\nExec=\"{}\"\n{icon_line}Terminal=false\nCategories=Utility;\nKeywords=macro;keyboard;mouse;automation;hotkeys;autoclicker;\nStartupWMClass=ktap\n",
         target_exe.display()
     );
     if std::fs::write(entry_path, content).is_err() {

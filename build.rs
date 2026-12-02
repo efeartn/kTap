@@ -19,8 +19,13 @@ fn main() {
         );
         res.set("OriginalFilename", "kTap.exe");
         res.set("InternalName", "ktap");
-        res.set("FileVersion", "1.0.0.0");
-        res.set("ProductVersion", "1.0.0.0");
+        let pkg_ver = env!("CARGO_PKG_VERSION")
+            .split(['-', '+'])
+            .next()
+            .unwrap_or("1.0.0");
+        let win_ver = format!("{pkg_ver}.0");
+        res.set("FileVersion", &win_ver);
+        res.set("ProductVersion", &win_ver);
         res.compile().expect("failed to compile Windows resources");
 
         // `winres` emits `rustc-link-lib=static=resource`, which GNU `ld` drops because

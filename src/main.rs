@@ -33,7 +33,7 @@ struct Cli {
     #[arg(short = 'v', long = "version")]
     version: bool,
 
-    /// Run a Quick-Forge expression directly (e.g. 'Press E -> Wait 200ms -> Click -> Press 1').
+    /// Run a Sequence DSL expression directly (e.g. 'Press E -> Wait 200ms -> Click -> Press 1').
     #[arg(long)]
     expr: Option<String>,
 

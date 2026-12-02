@@ -9,12 +9,13 @@ Free, Open-Source (`GPL-3.0-or-later`), Cybersecurity-Hardened, Obsidian & Mint 
 
 [![CI & Release Compiler](https://github.com/efeartn/kTap/actions/workflows/ci.yml/badge.svg)](https://github.com/efeartn/kTap/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/efeartn/kTap?color=2EE59D&label=Release)](https://github.com/efeartn/kTap/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/efeartn/kTap/total?color=2EE59D&label=Downloads)](https://github.com/efeartn/kTap/releases)
 [![Platform: Windows | macOS | Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0EA5E9)](https://github.com/efeartn/kTap/releases/latest)
 [![Built With: Pure Native Rust](https://img.shields.io/badge/Rust-Pure%20Native%20eframe%2Fegui-F97316)](Cargo.toml)
 [![Security: SHA-256 Signed + Static Auditor](https://img.shields.io/badge/Security-SHA--256%20Verified%20%2B%20Static%20Auditor-10B981)](SECURITY.md)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-8B5CF6.svg)](LICENSE)
 
-[![Download 1.0.0](https://img.shields.io/badge/Version-1.0.0-2EE59D)](#download-standalone-executables) • [**Release Notes**](RELEASE_NOTES.md) • [**Visual Tour**](#visual-tour) • [**Cross-Platform Engine**](#cross-platform-support-windows--macos--linux) • [**Setup & Updater**](#setup-installer--auto-updater) • [**Sequence DSL**](#sequence-dsl-reference) • [**Cybersecurity**](#cybersecurity--safety-engineering) • [**CLI & Source**](#installation--quick-start)
+[**Download**](#download-standalone-executables) • [**Highlights**](#key-highlights) • [**Visual Tour**](#visual-tour) • [**Cross-Platform**](#cross-platform-support-windows--macos--linux) • [**Setup & Updater**](#setup-installer--auto-updater) • [**Sequence DSL**](#sequence-dsl-reference) • [**Cybersecurity**](#cybersecurity--safety-engineering) • [**CLI & Source**](#installation--quick-start) • [**Release Notes**](RELEASE_NOTES.md)
 
 </div>
 
@@ -27,6 +28,52 @@ Free, Open-Source (`GPL-3.0-or-later`), Cybersecurity-Hardened, Obsidian & Mint 
   <br />
   <sub><b>kTap 1.0.0 Studio Mode</b> — Minimalist Obsidian &amp; Mint Emerald workspace featuring the <b>4-Card Hero Control Strip</b> (Profile, Engine Telemetry, Hotkeys &amp; Dry-Run, Start Delay &amp; CTA), <b>All Steps / Keys / Waits / Mouse</b> filter pills with <code>/</code> quick search &amp; <code>Esc</code> / <code>×</code> clear, disabled-aware batch toolbar, one-line <b>DSL</b> editor, step cards with keyboard shortcuts (<code>Del</code> / <code>Ctrl+D</code> / <code>Space</code> / <code>Alt+Up/Dn</code>), and right-hand <b>Loop / Recorder / Security / Console</b> inspector.</sub>
 </div>
+
+---
+
+## Key Highlights
+
+- **Dual `Simple` & `Studio` Workspaces** — Switch seamlessly between a focused Key Repeater + Quick Sequence bar and a full timeline studio with 4-card telemetry, step filters, batch actions, and inspector tabs.
+- **Live Input Recorder (`F7`) & Panic Kill-Switch (`F12`)** — Capture physical keyboard and mouse inputs into editable steps with automatic tap coalescing, self-injection filtering (`0x4B544150`), and `EmergencyInputSanitizer` cleanup so modifiers never stay stuck.
+- **One-Line Sequence DSL** — Author or paste human-readable automation chains like `Press E -> Wait 200ms ±15ms -> Repeat 3 { Click } -> Press 1` directly in the UI or headless CLI.
+- **Cross-Platform Native Engine** — Pure Rust FFI backends for Windows (`SendInput`), macOS (`CoreGraphics`), and Linux Wayland (`/dev/uinput` + `evdev`) / X11 (`libX11` + `libXtst`), compiled with zero Python runtime or WebView bloat.
+- **Security-First Profiles & Static Auditor** — `eval`-free declarative `.ktap.json` profiles protected by constant-time `SHA-256` verification, anti-DoS complexity limits, and built-in `KT-SEC-001..005` safety checks.
+- **Zero-Elevation Setup & Verified Auto-Updater** — Per-user installer/uninstaller that preserves user configs and macros, paired with HTTPS + `SHA-256` verified in-app updates.
+
+---
+
+## Download Standalone Executables
+
+Every release is compiled with Cargo `--release --locked`, verified with `rustfmt`, `clippy -D warnings`, and cross-platform integration tests on [GitHub Actions](https://github.com/efeartn/kTap/actions), and published with individual checksums plus a combined [`SHA256SUMS.txt`](https://github.com/efeartn/kTap/releases/latest/download/SHA256SUMS.txt):
+
+| Operating System | Variant | Standalone Binary | Checksum Manifest |
+| :--- | :--- | :--- | :--- |
+| **Windows 10 / 11** (`x64`) | **Setup Installer** (Shortcuts + Uninstaller) | [**`kTap-Setup-Windows-x64.exe`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe) | [`kTap-Setup-Windows-x64.exe.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe.sha256.txt) |
+| **Windows 10 / 11** (`x64`) | **Portable Single-File** | [**`kTap-Windows-x64.exe`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe) | [`kTap-Windows-x64.exe.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe.sha256.txt) |
+| **macOS** (`arm64`) | **Apple Silicon Standalone** | [**`kTap-macOS-arm64`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-macOS-arm64) | [`kTap-macOS-arm64.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-macOS-arm64.sha256.txt) |
+| **Linux** (`x86_64`) | **Standalone ELF Binary** | [**`kTap-Linux-x64`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Linux-x64) | [`kTap-Linux-x64.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Linux-x64.sha256.txt) |
+
+> [!NOTE]
+> Because kTap releases are community-built and not yet Authenticode-signed, Windows SmartScreen may display an *"Unknown publisher"* prompt on first launch. You can verify the exact binary hash against [`SHA256SUMS.txt`](https://github.com/efeartn/kTap/releases/latest/download/SHA256SUMS.txt) or build directly from source with Cargo below.
+
+<details>
+<summary><b>Verify Binary Checksum Before Running (Optional)</b></summary>
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\kTap-Setup-Windows-x64.exe -Algorithm SHA256
+Get-FileHash .\kTap-Windows-x64.exe -Algorithm SHA256
+```
+
+```bash
+# macOS
+shasum -a 256 kTap-macOS-arm64 && chmod +x kTap-macOS-arm64
+
+# Linux
+sha256sum -c kTap-Linux-x64.sha256.txt && chmod +x kTap-Linux-x64
+```
+
+</details>
 
 ---
 
@@ -104,38 +151,6 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
   <br />
   <sub><b>Live Security Inspector Tab</b> — Displays the active profile's canonical <code>SHA-256</code> integrity digest, complexity budget counters, and real-time <code>KT-SEC-001..005</code> static safety checks.</sub>
 </div>
-
----
-
-## Download Standalone Executables
-
-Every release is compiled with Cargo `--release --locked`, verified with `rustfmt`, `clippy -D warnings`, and cross-platform integration tests on [GitHub Actions](https://github.com/efeartn/kTap/actions), and published with individual checksums plus a combined [`SHA256SUMS.txt`](https://github.com/efeartn/kTap/releases/latest/download/SHA256SUMS.txt):
-
-| Operating System | Variant | Standalone Binary | Checksum Manifest |
-| :--- | :--- | :--- | :--- |
-| **Windows 10 / 11** (`x64`) | **Setup Installer** (Shortcuts + Uninstaller) | [**`kTap-Setup-Windows-x64.exe`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe) | [`kTap-Setup-Windows-x64.exe.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe.sha256.txt) |
-| **Windows 10 / 11** (`x64`) | **Portable Single-File** | [**`kTap-Windows-x64.exe`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe) | [`kTap-Windows-x64.exe.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe.sha256.txt) |
-| **macOS** (`arm64`) | **Apple Silicon Standalone** | [**`kTap-macOS-arm64`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-macOS-arm64) | [`kTap-macOS-arm64.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-macOS-arm64.sha256.txt) |
-| **Linux** (`x86_64`) | **Standalone ELF Binary** | [**`kTap-Linux-x64`**](https://github.com/efeartn/kTap/releases/latest/download/kTap-Linux-x64) | [`kTap-Linux-x64.sha256.txt`](https://github.com/efeartn/kTap/releases/latest/download/kTap-Linux-x64.sha256.txt) |
-
-<details>
-<summary><b>Verify Binary Checksum Before Running (Optional)</b></summary>
-
-```powershell
-# Windows (PowerShell)
-Get-FileHash .\kTap-Setup-Windows-x64.exe -Algorithm SHA256
-Get-FileHash .\kTap-Windows-x64.exe -Algorithm SHA256
-```
-
-```bash
-# macOS
-shasum -a 256 kTap-macOS-arm64 && chmod +x kTap-macOS-arm64
-
-# Linux
-sha256sum -c kTap-Linux-x64.sha256.txt && chmod +x kTap-Linux-x64
-```
-
-</details>
 
 ---
 
@@ -249,7 +264,7 @@ flowchart LR
 ```text
 kTap/
 ├── .github/workflows/ci.yml      # Multi-OS Rust fmt, clippy, test & Release Pipeline
-├── assets/                       # Embedded Window & Installer Icons (icon.png, icon.ico)
+├── assets/                       # Embedded Icons & Windows UAC/DPI Manifest (icon.png, icon.ico, ktap.manifest)
 ├── docs/screenshots/             # kTap 1.0.0 Desktop Interface & Dialog Screenshots
 ├── examples/capture_screenshots.rs # Feature-gated screenshot generator (--features screenshots)
 ├── src/
@@ -281,11 +296,11 @@ kTap/
 │   │   └── update_dialog.rs      # SHA-256 Verified GitHub Releases Update Sheet
 │   ├── config.rs                 # Crash-Safe Config, Legacy Migration & Active Profile Backup
 │   ├── installer.rs              # Per-User Installer, Desktop Launchers & Registry Manager
-│   ├── lib.rs                    # Library Crate Root (VERSION = "1.0.0")
+│   ├── lib.rs                    # Library Crate Root & Version Metadata
 │   ├── main.rs                   # Setup Wizard, CLI & Desktop GUI Entry Point
 │   └── updater.rs                # SemVer Client, SHA-256 Verifier & Non-Destructive Hot-Swapper
 ├── tests/integration_tests.rs    # Full Rust Integration, SHA-256 Parity & CLI Suite
-├── build.rs                      # Windows MSVC Resource Embedding
+├── build.rs                      # Windows PE Icon, Manifest & VERSIONINFO Embedding (MSVC & GNU)
 ├── Cargo.toml                    # Dependencies & Size/Speed Optimized Release Profile
 └── RELEASE_NOTES.md              # Latest Release Notes (Published to GitHub Releases)
 ```
@@ -342,6 +357,15 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 ```
+
+---
+
+## Contributing
+
+Contributions, bug reports, and feature ideas are welcome!
+
+- **Issues & Bugs**: Report platform quirks, key-mapping gaps, or UI issues via [GitHub Issues](https://github.com/efeartn/kTap/issues).
+- **Pull Requests**: Keep changes focused, preserve existing safety/security invariants, and ensure `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --all-targets` pass before opening a PR.
 
 ---
 
