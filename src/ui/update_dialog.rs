@@ -8,9 +8,8 @@ use egui::{Context, RichText, Rounding, Stroke};
 
 use crate::config::get_config_dir;
 use crate::ui::theme::{
-    styled_button, ACCENT_DANGER, ACCENT_SUCCESS, ACCENT_WARNING, BG_CARD, BG_ELEVATED, BG_PANEL,
-    BORDER_CONTROL, BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    styled_button, ACCENT_DANGER, ACCENT_SUCCESS, BG_CARD, BG_ELEVATED, BG_PANEL, BORDER_CONTROL,
+    BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::updater::{
     apply_update_and_restart, download_update_asset, fetch_latest_release, ReleaseInfo,
@@ -130,7 +129,7 @@ impl UpdateDialogState {
         self.status_title = "Checking for Updates...".to_string();
         self.progress_text = format!("Querying GitHub Releases ({DEFAULT_REPO})...");
         let tx = self.tx.clone();
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("kTap-UpdateCheck".to_string())
             .spawn(
                 move || match fetch_latest_release(Some(VERSION), None, 8.0) {
@@ -142,7 +141,10 @@ impl UpdateDialogState {
                     }
                 },
             )
-            .ok();
+        {
+            self.is_checking = false;
+            self.error_text = format!("Failed to start background task: {e}");
+        }
     }
 
     fn start_download(&mut self) {
@@ -179,7 +181,7 @@ impl UpdateDialogState {
 
         let tx = self.tx.clone();
         let cancel_flag = Arc::clone(&self.cancel_flag);
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name("kTap-UpdateDownload".to_string())
             .spawn(move || {
                 let require_sha = rel.sha256.is_some();
@@ -206,7 +208,10 @@ impl UpdateDialogState {
                     }
                 }
             })
-            .ok();
+        {
+            self.is_downloading = false;
+            self.error_text = format!("Failed to start background task: {e}");
+        }
     }
 
     pub fn show(&mut self, ctx: &Context) -> UpdateDialogAction {
@@ -272,7 +277,6 @@ impl UpdateDialogState {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([520.0, 390.0])
             .frame(
                 egui::Frame::window(&ctx.style())
                     .fill(BG_PANEL)
@@ -281,6 +285,7 @@ impl UpdateDialogState {
                     .inner_margin(egui::Margin::same(16.0)),
             )
             .show(ctx, |ui| {
+                ui.set_width(488.0);
                 let title_color = if !self.error_text.is_empty() {
                     ACCENT_DANGER
                 } else if self.release.as_ref().is_some_and(|r| r.is_update_available) {
@@ -347,8 +352,17 @@ impl UpdateDialogState {
 
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if styled_button(ui, "Check Again", BTN_NEUTRAL, TEXT_PRIMARY, BORDER_CONTROL)
-                        .clicked()
+                    let check_lbl = if self.is_checking {
+                        "Checking..."
+                    } else {
+                        "Check Again"
+                    };
+                    if ui
+                        .add_enabled_ui(!self.is_busy(), |ui| {
+                            styled_button(ui, check_lbl, BTN_NEUTRAL, TEXT_PRIMARY, BORDER_CONTROL)
+                                .clicked()
+                        })
+                        .inner
                     {
                         self.start_check();
                     }
@@ -421,7 +435,6 @@ impl UpdateDialogState {
                         }
                     });
                 });
-                let _ = ACCENT_WARNING;
             });
 
         if close_req || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.is_downloading {

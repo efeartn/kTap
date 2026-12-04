@@ -10,7 +10,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
     MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetForegroundWindow, GetWindowTextW, SetCursorPos,
+};
 
 use crate::engine::backend::{InputBackend, KTAP_EXTRA_INFO};
 use crate::models::action::MouseButton;
@@ -34,6 +36,26 @@ pub fn get_system_cursor_pos() -> (i64, i64) {
         (i64::from(pt.x), i64::from(pt.y))
     } else {
         (0, 0)
+    }
+}
+
+/// Query the foreground window title on Windows.
+pub fn get_active_window_title() -> Option<String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 512];
+    let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    let title = String::from_utf16_lossy(&buf[..len as usize]);
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
 }
 

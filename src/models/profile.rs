@@ -70,6 +70,7 @@ pub struct MacroProfile {
     pub start_stop_hotkey: String,
     pub panic_hotkey: String,
     pub record_hotkey: String,
+    pub target_window: Option<String>,
     pub actions: Vec<MacroAction>,
     pub created_at: String,
     pub updated_at: String,
@@ -89,6 +90,7 @@ impl Default for MacroProfile {
             start_stop_hotkey: "F6".to_string(),
             panic_hotkey: "F12".to_string(),
             record_hotkey: "F7".to_string(),
+            target_window: None,
             actions: Vec::new(),
             created_at: now.clone(),
             updated_at: now,
@@ -136,6 +138,20 @@ impl MacroProfile {
                 "start_stop_hotkey, panic_hotkey, and record_hotkey must be distinct keys."
                     .to_string(),
             );
+        }
+
+        self.target_window = self
+            .target_window
+            .take()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref tw) = self.target_window {
+            if tw.chars().any(char::is_control) {
+                return Err("target_window cannot contain control characters.".to_string());
+            }
+            if tw.chars().count() > 120 {
+                return Err("target_window cannot exceed 120 characters.".to_string());
+            }
         }
 
         for act in &mut self.actions {
@@ -208,6 +224,14 @@ impl MacroProfile {
             "record_hotkey".to_string(),
             Value::String(self.record_hotkey.clone()),
         );
+        if let Some(tw) = self
+            .target_window
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            map.insert("target_window".to_string(), Value::String(tw.to_string()));
+        }
         map.insert(
             "created_at".to_string(),
             Value::String(self.created_at.clone()),
@@ -290,6 +314,18 @@ impl MacroProfile {
             Some(Value::String(s)) => s.clone(),
             Some(_) => return Err("record_hotkey must be a string.".to_string()),
         };
+        let target_window = match obj.get("target_window") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    None
+                } else {
+                    Some(t.to_string())
+                }
+            }
+            Some(_) => return Err("target_window must be a string.".to_string()),
+        };
         let created_at = match obj.get("created_at") {
             Some(Value::String(s)) if !s.is_empty() => s.clone(),
             _ => utc_now_iso(),
@@ -310,6 +346,7 @@ impl MacroProfile {
             start_stop_hotkey,
             panic_hotkey,
             record_hotkey,
+            target_window,
             actions,
             created_at,
             updated_at,

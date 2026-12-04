@@ -65,7 +65,7 @@ fn move_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)^(?:move(?:\s+cursor)?|cursor)\s+(?P<rel>relative|rel|offset|to)?\s*\(?\s*(?P<x>[+\-]?\d+)\s*,\s*(?P<y>[+\-]?\d+)\s*\)?$",
+            r"(?i)^(?:move(?:\s+cursor)?|cursor)\s+(?:(?P<rel>relative|rel|offset|to)\s+)?\(?\s*(?P<x>[+\-]?\d+)\s*,\s*(?P<y>[+\-]?\d+)\s*\)?(?:\s+(?P<rel2>relative|rel|offset))?$",
         )
         .expect("valid move regex")
     })
@@ -281,11 +281,16 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
 
     // 6. Mouse Move
     if let Some(caps) = move_re().captures(text) {
-        let rel_kw = caps
-            .name("rel")
-            .map(|m| m.as_str().to_ascii_lowercase())
-            .unwrap_or_default();
-        let mode = if matches!(rel_kw.as_str(), "relative" | "rel" | "offset") {
+        let is_rel = [caps.name("rel"), caps.name("rel2")]
+            .into_iter()
+            .flatten()
+            .any(|m| {
+                matches!(
+                    m.as_str().to_ascii_lowercase().as_str(),
+                    "relative" | "rel" | "offset"
+                )
+            });
+        let mode = if is_rel {
             MoveMode::Relative
         } else {
             MoveMode::Absolute

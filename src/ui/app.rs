@@ -17,8 +17,8 @@ use crate::engine::executor::{ExecutionTelemetry, ExecutorState, MacroExecutor};
 use crate::engine::hotkeys::GlobalHotkeyManager;
 use crate::engine::platform::{
     create_os_input_backend, get_platform_capabilities, platform_badge_label,
-    platform_get_cursor_pos, platform_supports_key_polling, wayland_udev_setup_command,
-    PlatformInputCapabilities,
+    platform_get_active_window_title, platform_get_cursor_pos, platform_supports_key_polling,
+    wayland_udev_setup_command, PlatformInputCapabilities,
 };
 use crate::engine::recorder::{MacroRecorder, RecorderConfig};
 use crate::models::action::{
@@ -92,12 +92,20 @@ enum ToastLevel {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum KeyCaptureTarget {
     SimpleSpammer,
     HotkeyStart,
     HotkeyRec,
     HotkeyPanic,
+    PresetSwitch(String),
+}
+
+enum HotkeyEvent {
+    StartStop,
+    Record,
+    Panic,
+    SwitchPreset(String),
 }
 
 struct ToastState {
@@ -118,8 +126,8 @@ pub struct KTapApp {
     executor: MacroExecutor,
     recorder: MacroRecorder,
     hotkey_manager: GlobalHotkeyManager,
-    hotkey_rx: mpsc::Receiver<&'static str>,
-    hotkey_tx: mpsc::Sender<&'static str>,
+    hotkey_rx: mpsc::Receiver<HotkeyEvent>,
+    hotkey_tx: mpsc::Sender<HotkeyEvent>,
     egui_ctx_ref: Arc<Mutex<Option<Context>>>,
 
     ui_mode: UiMode,
@@ -129,6 +137,7 @@ pub struct KTapApp {
     countdown_sec: i64,
     countdown_deadline: Option<Instant>,
     mini_hud_active: bool,
+    mini_hud_opened_at: Option<Instant>,
 
     // Simple Mode editable controls
     ss_key: String,
@@ -142,6 +151,8 @@ pub struct KTapApp {
     hk_start_str: String,
     hk_rec_str: String,
     hk_panic_str: String,
+    target_window_str: String,
+    window_pick_deadline: Option<Instant>,
     dsl_input: String,
     filter_query: String,
     focus_filter_requested: bool,
@@ -180,6 +191,7 @@ pub struct KTapApp {
     step_dialog: Option<StepEditorState>,
     update_dialog: Option<UpdateDialogState>,
     save_preset_modal: Option<String>,
+    save_preset_focus_requested: bool,
     latest_release: Option<ReleaseInfo>,
     update_banner_dismissed: bool,
     platform_notice_dismissed: bool,
@@ -261,6 +273,7 @@ impl KTapApp {
         let hk_start_str = profile.start_stop_hotkey.clone();
         let hk_rec_str = profile.record_hotkey.clone();
         let hk_panic_str = profile.panic_hotkey.clone();
+        let target_window_str = profile.target_window.clone().unwrap_or_default();
 
         let (startup_tx, startup_update_rx) = mpsc::channel();
         let start_update_check = check_updates && app_config.check_updates_on_startup;
@@ -277,6 +290,7 @@ impl KTapApp {
             countdown_sec: app_config.start_countdown_sec.clamp(0, 10),
             countdown_deadline: None,
             mini_hud_active: false,
+            mini_hud_opened_at: None,
             rec_delays: app_config.recorder_settings.record_delays,
             rec_merge_taps: app_config.recorder_settings.merge_key_taps,
             rec_capture_coords: app_config.recorder_settings.capture_click_coordinates,
@@ -300,6 +314,8 @@ impl KTapApp {
             hk_start_str,
             hk_rec_str,
             hk_panic_str,
+            target_window_str,
+            window_pick_deadline: None,
             dsl_input,
             filter_query: String::new(),
             focus_filter_requested: false,
@@ -323,6 +339,7 @@ impl KTapApp {
             step_dialog: None,
             update_dialog: None,
             save_preset_modal: None,
+            save_preset_focus_requested: false,
             latest_release: None,
             update_banner_dismissed: false,
             platform_notice_dismissed: false,
@@ -446,7 +463,7 @@ impl KTapApp {
             "start_stop",
             &self.profile.start_stop_hotkey,
             move || {
-                let _ = tx1.send("start_stop");
+                let _ = tx1.send(HotkeyEvent::StartStop);
                 if let Some(c) = ctx1.lock().expect("ctx lock").as_ref() {
                     c.request_repaint();
                 }
@@ -458,7 +475,7 @@ impl KTapApp {
         let _ = self
             .hotkey_manager
             .register("record", &self.profile.record_hotkey, move || {
-                let _ = tx2.send("record");
+                let _ = tx2.send(HotkeyEvent::Record);
                 if let Some(c) = ctx2.lock().expect("ctx lock").as_ref() {
                     c.request_repaint();
                 }
@@ -470,11 +487,66 @@ impl KTapApp {
         let _ = self
             .hotkey_manager
             .register("panic", &self.profile.panic_hotkey, move || {
-                let _ = tx3.send("panic");
+                let _ = tx3.send(HotkeyEvent::Panic);
                 if let Some(c) = ctx3.lock().expect("ctx lock").as_ref() {
                     c.request_repaint();
                 }
             });
+
+        let control = [
+            self.profile.start_stop_hotkey.as_str(),
+            self.profile.record_hotkey.as_str(),
+            self.profile.panic_hotkey.as_str(),
+        ];
+        for (preset_name, combo) in &self.app_config.preset_hotkeys {
+            if !self.presets.iter().any(|p| p.name == *preset_name)
+                || control.contains(&combo.as_str())
+            {
+                continue;
+            }
+            let tx_p = self.hotkey_tx.clone();
+            let ctx_p = Arc::clone(&self.egui_ctx_ref);
+            let pname = preset_name.clone();
+            let _ =
+                self.hotkey_manager
+                    .register(&format!("preset:{preset_name}"), combo, move || {
+                        let _ = tx_p.send(HotkeyEvent::SwitchPreset(pname.clone()));
+                        if let Some(c) = ctx_p.lock().expect("ctx lock").as_ref() {
+                            c.request_repaint();
+                        }
+                    });
+        }
+    }
+
+    fn switch_to_preset_by_name(&mut self, name: &str) {
+        if self.recorder.is_recording() {
+            return;
+        }
+        if self.profile.name == name {
+            self.show_toast(
+                format!("Preset [{name}] is already active."),
+                ToastLevel::Info,
+                2,
+            );
+            return;
+        }
+        let Some(preset) = self.presets.iter().find(|p| p.name == name).cloned() else {
+            return;
+        };
+        if self.executor.is_running() {
+            self.executor.stop(Duration::from_secs(2));
+            self.hotkey_manager.set_active_mode(false);
+        }
+        self.filter_query.clear();
+        self.step_filter = StepFilter::All;
+        self.record_undo();
+        self.profile = preset;
+        self.sync_profile_settings_to_ui();
+        self.rebind_hotkeys();
+        self.on_sequence_mutated(true);
+        self.save_persistent_state();
+        self.log_event(&format!("Quick-switched to preset: {name}"));
+        self.show_toast(format!("Switched preset: {name}"), ToastLevel::Success, 3);
     }
 
     fn sync_profile_to_simple_spammer_fields(&mut self) {
@@ -504,6 +576,7 @@ impl KTapApp {
         self.hk_start_str = self.profile.start_stop_hotkey.clone();
         self.hk_rec_str = self.profile.record_hotkey.clone();
         self.hk_panic_str = self.profile.panic_hotkey.clone();
+        self.target_window_str = self.profile.target_window.clone().unwrap_or_default();
     }
 
     fn sync_ui_settings_to_profile(&mut self) -> bool {
@@ -538,12 +611,26 @@ impl KTapApp {
             self.profile.start_stop_hotkey = if s.is_empty() { "F6" } else { s }.to_string();
             self.profile.record_hotkey = if r.is_empty() { "F7" } else { r }.to_string();
             self.profile.panic_hotkey = if p.is_empty() { "F12" } else { p }.to_string();
+            let tw = self.target_window_str.trim();
+            self.profile.target_window = if tw.is_empty() {
+                None
+            } else {
+                Some(tw.to_string())
+            };
             self.profile.validate()?;
             Ok(())
         })();
 
         match parse_res {
             Ok(()) => {
+                let control = [
+                    self.profile.start_stop_hotkey.as_str(),
+                    self.profile.record_hotkey.as_str(),
+                    self.profile.panic_hotkey.as_str(),
+                ];
+                self.app_config
+                    .preset_hotkeys
+                    .retain(|_, c| !control.contains(&c.as_str()));
                 self.sync_profile_settings_to_ui();
                 self.rebind_hotkeys();
                 self.run_security_audit();
@@ -713,6 +800,7 @@ impl KTapApp {
     fn apply_dsl(&mut self, append: bool) -> bool {
         match parse_quick_expression(self.dsl_input.trim()) {
             Ok(mut parsed) => {
+                let count = parsed.len();
                 self.record_undo();
                 if append {
                     self.profile.actions.append(&mut parsed);
@@ -720,8 +808,8 @@ impl KTapApp {
                     self.profile.actions = parsed;
                 }
                 self.on_sequence_mutated(true);
-                let verb = if append { "Appended" } else { "Forged" };
-                self.log_event(&format!("{verb} steps from Quick-Forge recipe."));
+                let verb = if append { "Appended" } else { "Applied" };
+                self.log_event(&format!("{verb} {count} step(s) from Sequence DSL."));
                 true
             }
             Err(err) => {
@@ -1138,29 +1226,51 @@ impl KTapApp {
                 _ => "Cursor".to_string(),
             },
             ActionType::MouseMove => format!("({},{})", act.x.unwrap_or(0), act.y.unwrap_or(0)),
-            ActionType::MouseScroll => format!("dY {:+}", act.scroll_dy),
+            ActionType::MouseScroll => {
+                if act.scroll_dy != 0 && act.scroll_dx != 0 {
+                    format!("Y{:+} X{:+}", act.scroll_dy, act.scroll_dx)
+                } else if act.scroll_dx != 0 {
+                    format!("dX {:+}", act.scroll_dx)
+                } else {
+                    format!("dY {:+}", act.scroll_dy)
+                }
+            }
             ActionType::RepeatBlock => format!("{}\u{00D7} loop", act.repeat_count),
             _ => "State".to_string(),
         }
     }
 
     fn handle_background_events(&mut self, ctx: &Context) {
+        let modal_or_capture = self.step_dialog.is_some()
+            || self.update_dialog.is_some()
+            || self.save_preset_modal.is_some()
+            || self.key_capture_target.is_some();
         while let Ok(action) = self.hotkey_rx.try_recv() {
             match action {
-                "start_stop" => {
-                    if self.step_dialog.is_none() && self.update_dialog.is_none() {
+                HotkeyEvent::StartStop => {
+                    if !modal_or_capture {
                         self.toggle_execution();
                     }
                 }
-                "record" => {
-                    if self.step_dialog.is_none() && self.update_dialog.is_none() {
+                HotkeyEvent::Record => {
+                    if !modal_or_capture {
                         self.toggle_recording();
                     }
                 }
-                "panic" => {
-                    self.trigger_panic_stop();
+                HotkeyEvent::Panic => {
+                    let capturing_idle = self.key_capture_target.is_some()
+                        && !self.executor.is_running()
+                        && !self.recorder.is_recording()
+                        && self.countdown_deadline.is_none();
+                    if !capturing_idle {
+                        self.trigger_panic_stop();
+                    }
                 }
-                _ => {}
+                HotkeyEvent::SwitchPreset(name) => {
+                    if !modal_or_capture {
+                        self.switch_to_preset_by_name(&name);
+                    }
+                }
             }
         }
 
@@ -1197,7 +1307,40 @@ impl KTapApp {
             }
         }
 
-        if let Some(target) = self.key_capture_target {
+        if let Some(deadline) = self.window_pick_deadline {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.window_pick_deadline = None;
+            } else if Instant::now() >= deadline {
+                self.window_pick_deadline = None;
+                match platform_get_active_window_title() {
+                    Some(title) => {
+                        if title.to_ascii_lowercase().starts_with("ktap") {
+                            self.show_toast(
+                                "Captured kTap itself \u{2014} switch to your target window during the 3s countdown, or type its title.",
+                                ToastLevel::Warning,
+                                5,
+                            );
+                        } else {
+                            let capped: String = title.chars().take(120).collect();
+                            self.target_window_str = capped.clone();
+                            self.profile.target_window = Some(capped.clone());
+                            self.save_persistent_state();
+                            self.log_event(&format!("Target locked to window: [{capped}]"));
+                            self.show_toast(
+                                format!("Target locked to window: [{capped}]"),
+                                ToastLevel::Success,
+                                4,
+                            );
+                        }
+                    }
+                    None => {
+                        self.show_toast("No active window title detected.", ToastLevel::Warning, 4);
+                    }
+                }
+            }
+        }
+
+        if self.key_capture_target.is_some() {
             let mut captured: Option<String> = None;
             let mut cancel = false;
             ctx.input(|i| {
@@ -1220,45 +1363,81 @@ impl KTapApp {
             if cancel {
                 self.key_capture_target = None;
             } else if let Some(combo) = captured {
-                self.key_capture_target = None;
-                match target {
-                    KeyCaptureTarget::SimpleSpammer => {
-                        self.ss_key = combo.clone();
-                        self.apply_simple_spammer_to_profile(true);
-                        self.show_toast(
-                            format!("Bound Key Repeater to [{combo}]."),
-                            ToastLevel::Success,
-                            3,
-                        );
-                    }
-                    KeyCaptureTarget::HotkeyStart => {
-                        self.hk_start_str = combo.clone();
-                        if self.sync_ui_settings_to_profile() {
-                            self.show_toast(
-                                format!("Start / Stop hotkey set to [{combo}]."),
-                                ToastLevel::Success,
-                                3,
-                            );
+                if let Some(target) = self.key_capture_target.take() {
+                    match target {
+                        KeyCaptureTarget::SimpleSpammer => {
+                            self.ss_key = combo.clone();
+                            if self.apply_simple_spammer_to_profile(true) {
+                                self.save_persistent_state();
+                                self.show_toast(
+                                    format!("Bound Key Repeater to [{combo}]."),
+                                    ToastLevel::Success,
+                                    3,
+                                );
+                            }
                         }
-                    }
-                    KeyCaptureTarget::HotkeyRec => {
-                        self.hk_rec_str = combo.clone();
-                        if self.sync_ui_settings_to_profile() {
-                            self.show_toast(
-                                format!("Recorder hotkey set to [{combo}]."),
-                                ToastLevel::Success,
-                                3,
-                            );
+                        KeyCaptureTarget::HotkeyStart => {
+                            self.hk_start_str = combo.clone();
+                            if self.sync_ui_settings_to_profile() {
+                                self.save_persistent_state();
+                                self.show_toast(
+                                    format!("Start / Stop hotkey set to [{combo}]."),
+                                    ToastLevel::Success,
+                                    3,
+                                );
+                            }
                         }
-                    }
-                    KeyCaptureTarget::HotkeyPanic => {
-                        self.hk_panic_str = combo.clone();
-                        if self.sync_ui_settings_to_profile() {
-                            self.show_toast(
-                                format!("Panic Stop hotkey set to [{combo}]."),
-                                ToastLevel::Success,
-                                3,
-                            );
+                        KeyCaptureTarget::HotkeyRec => {
+                            self.hk_rec_str = combo.clone();
+                            if self.sync_ui_settings_to_profile() {
+                                self.save_persistent_state();
+                                self.show_toast(
+                                    format!("Recorder hotkey set to [{combo}]."),
+                                    ToastLevel::Success,
+                                    3,
+                                );
+                            }
+                        }
+                        KeyCaptureTarget::HotkeyPanic => {
+                            self.hk_panic_str = combo.clone();
+                            if self.sync_ui_settings_to_profile() {
+                                self.save_persistent_state();
+                                self.show_toast(
+                                    format!("Panic Stop hotkey set to [{combo}]."),
+                                    ToastLevel::Success,
+                                    3,
+                                );
+                            }
+                        }
+                        KeyCaptureTarget::PresetSwitch(preset_name) => {
+                            let conflicts = [
+                                self.profile.start_stop_hotkey.as_str(),
+                                self.profile.record_hotkey.as_str(),
+                                self.profile.panic_hotkey.as_str(),
+                            ]
+                            .contains(&combo.as_str());
+                            if conflicts {
+                                self.show_toast(
+                                    format!("[{combo}] is already used by a control hotkey."),
+                                    ToastLevel::Error,
+                                    4,
+                                );
+                            } else {
+                                self.app_config.preset_hotkeys.retain(|_, v| v != &combo);
+                                self.app_config
+                                    .preset_hotkeys
+                                    .insert(preset_name.clone(), combo.clone());
+                                self.rebind_hotkeys();
+                                self.save_persistent_state();
+                                self.log_event(&format!(
+                                    "Bound quick-switch [{combo}] -> [{preset_name}]."
+                                ));
+                                self.show_toast(
+                                    format!("Quick-switch [{combo}] bound to [{preset_name}]."),
+                                    ToastLevel::Success,
+                                    3,
+                                );
+                            }
                         }
                     }
                 }
@@ -1389,6 +1568,11 @@ impl KTapApp {
                 Some(pos) => Some(visible[(pos + 1).min(visible.len() - 1)]),
                 None => visible.first().copied(),
             };
+        } else if !alt && !cmd && actionable && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let idx = self.selected_step_index.unwrap();
+            if let Some(act) = self.profile.actions.get(idx) {
+                self.step_dialog = Some(StepEditorState::from_action(act));
+            }
         }
     }
 
@@ -1435,6 +1619,11 @@ impl KTapApp {
                             .clicked()
                         {
                             self.mini_hud_active = !self.mini_hud_active;
+                            self.mini_hud_opened_at = if self.mini_hud_active {
+                                Some(Instant::now())
+                            } else {
+                                None
+                            };
                             ctx.send_viewport_cmd(ViewportCommand::Minimized(self.mini_hud_active));
                         }
 
@@ -1465,16 +1654,31 @@ impl KTapApp {
                         ui.separator();
 
                         if styled_button(ui, "Save", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_CONTROL)
+                            .on_hover_text(if cfg!(target_os = "macos") {
+                                "Save profile (\u{2318}S)"
+                            } else {
+                                "Save profile (Ctrl+S)"
+                            })
                             .clicked()
                         {
                             self.save_profile_dialog();
                         }
                         if styled_button(ui, "Open", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_CONTROL)
+                            .on_hover_text(if cfg!(target_os = "macos") {
+                                "Open profile (\u{2318}O)"
+                            } else {
+                                "Open profile (Ctrl+O)"
+                            })
                             .clicked()
                         {
                             self.open_profile_dialog();
                         }
                         if styled_button(ui, "New", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_CONTROL)
+                            .on_hover_text(if cfg!(target_os = "macos") {
+                                "New blank profile (\u{2318}N)"
+                            } else {
+                                "New blank profile (Ctrl+N)"
+                            })
                             .clicked()
                         {
                             self.new_profile();
@@ -1557,7 +1761,7 @@ impl KTapApp {
                         };
                         ui.label(
                             RichText::new(format!(
-                                "/ Filter \u{00B7} Del Delete \u{00B7} {dup} \u{00B7} Space Toggle \u{00B7} Alt+Up/Dn Move \u{00B7} Dbl-Click Edit"
+                                "/ Filter \u{00B7} Del Delete \u{00B7} {dup} \u{00B7} Space Toggle \u{00B7} Alt+Up/Dn Move \u{00B7} Enter / Dbl-Click Edit"
                             ))
                             .size(11.0)
                             .color(TEXT_MUTED),
@@ -1767,10 +1971,16 @@ impl KTapApp {
                                 micro_heading(ui, "KEY OR SHORTCUT TO REPEAT");
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.ss_key)
-                                            .desired_width(130.0),
-                                    );
+                                    let key_enter = ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut self.ss_key)
+                                                .desired_width(130.0),
+                                        )
+                                        .lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if key_enter && self.apply_simple_spammer_to_profile(true) {
+                                        self.save_persistent_state();
+                                    }
                                     egui::ComboBox::from_id_salt("ss_key_combo")
                                         .width(68.0)
                                         .selected_text("Pick")
@@ -1781,7 +1991,9 @@ impl KTapApp {
                                                     .clicked()
                                                 {
                                                     self.ss_key = k.to_string();
-                                                    self.apply_simple_spammer_to_profile(true);
+                                                    if self.apply_simple_spammer_to_profile(true) {
+                                                        self.save_persistent_state();
+                                                    }
                                                 }
                                             }
                                         });
@@ -1814,8 +2026,9 @@ impl KTapApp {
                                         BORDER_CONTROL,
                                     )
                                     .clicked()
+                                        && self.apply_simple_spammer_to_profile(true)
                                     {
-                                        self.apply_simple_spammer_to_profile(true);
+                                        self.save_persistent_state();
                                     }
                                 });
                             });
@@ -1880,7 +2093,9 @@ impl KTapApp {
                                         .clicked()
                                         {
                                             self.ss_interval_ms = ms;
-                                            self.apply_simple_spammer_to_profile(true);
+                                            if self.apply_simple_spammer_to_profile(true) {
+                                                self.save_persistent_state();
+                                            }
                                         }
                                     }
                                 });
@@ -1891,8 +2106,9 @@ impl KTapApp {
                                         "Humanized timing variance (\u{00B1}10%)",
                                     )
                                     .changed()
+                                    && self.apply_simple_spammer_to_profile(true)
                                 {
-                                    self.apply_simple_spammer_to_profile(true);
+                                    self.save_persistent_state();
                                 }
                             });
                         } else {
@@ -1966,7 +2182,7 @@ impl KTapApp {
                                 ui.add_space(8.0);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new("Syntax: Press KEY -> Wait MS \u{00B1}JITTER -> Click -> Move X,Y -> Scroll DY -> Repeat N { ... }")
+                                        RichText::new("Syntax: Press KEY -> Wait MS \u{00B1}JITTER -> Click -> Move (X, Y) -> Scroll DY -> Repeat N { ... }")
                                             .size(10.5)
                                             .color(TEXT_MUTED),
                                     )
@@ -1996,7 +2212,7 @@ impl KTapApp {
                         );
                         ui.add_space(6.0);
 
-                        let (st_text, st_color) = Self::status_badge_style(telem.state);
+                        let (st_text, st_color) = self.effective_status_badge(telem);
                         card_frame().show(ui, |ui| {
                             ui.label(RichText::new(st_text).size(20.0).strong().color(st_color));
                             ui.label(
@@ -2177,6 +2393,42 @@ impl KTapApp {
                                     });
                             }
                         });
+                        if let Some(tw) = self.profile.target_window.clone() {
+                            ui.add_space(4.0);
+                            let lock_col = if telem.state == ExecutorState::PausedTarget {
+                                ACCENT_WARNING
+                            } else {
+                                ACCENT_PRIMARY
+                            };
+                            ui.horizontal(|ui| {
+                                egui::Frame::none()
+                                    .fill(BG_ELEVATED)
+                                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                    .rounding(Rounding::same(6.0))
+                                    .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!("Lock: {tw}"))
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(lock_col),
+                                                )
+                                                .truncate(),
+                                            );
+                                            if ghost_button(ui, "\u{00D7}", TEXT_MUTED)
+                                                .on_hover_text("Unlock target window")
+                                                .clicked()
+                                            {
+                                                self.target_window_str.clear();
+                                                self.profile.target_window = None;
+                                                self.save_persistent_state();
+                                            }
+                                        });
+                                    });
+                            });
+                        }
 
                         ui.add_space(8.0);
                         let (upd_lbl, upd_col) = if let Some(rel) =
@@ -2219,10 +2471,29 @@ impl KTapApp {
         match state {
             ExecutorState::Idle => ("\u{2022} Ready", ACCENT_SUCCESS),
             ExecutorState::Running => ("\u{2022} Running", ACCENT_PRIMARY),
+            ExecutorState::PausedTarget => ("\u{2022} Waiting for Window", ACCENT_WARNING),
             ExecutorState::Stopping => ("\u{2022} Stopping", ACCENT_WARNING),
             ExecutorState::PanicAborted => ("\u{2022} Stopped (Panic)", ACCENT_DANGER),
             ExecutorState::Error => ("\u{2022} Error", ACCENT_DANGER),
         }
+    }
+
+    fn effective_status_badge(&self, telem: &ExecutionTelemetry) -> (&'static str, Color32) {
+        if self.recorder.is_recording() {
+            ("\u{2022} Recording", ACCENT_WARNING)
+        } else if self.countdown_deadline.is_some() {
+            ("\u{2022} Starting...", ACCENT_WARNING)
+        } else {
+            Self::status_badge_style(telem.state)
+        }
+    }
+
+    fn has_wait_steps(actions: &[MacroAction]) -> bool {
+        actions.iter().any(|a| match a.action_type {
+            ActionType::Wait => true,
+            ActionType::RepeatBlock => Self::has_wait_steps(&a.sub_actions),
+            _ => false,
+        })
     }
 
     fn draw_primary_cta(&mut self, ui: &mut egui::Ui, is_running: bool, height: f32) {
@@ -2354,8 +2625,13 @@ impl KTapApp {
                             .selected_text(RichText::new(&self.profile.name).size(11.5).strong())
                             .show_ui(ui, |ui| {
                                 for p in &self.presets {
+                                    let item_lbl = match self.app_config.preset_hotkeys.get(&p.name)
+                                    {
+                                        Some(hk) => format!("{}  [{hk}]", p.name),
+                                        None => p.name.clone(),
+                                    };
                                     if ui
-                                        .selectable_label(self.profile.name == p.name, &p.name)
+                                        .selectable_label(self.profile.name == p.name, item_lbl)
                                         .clicked()
                                     {
                                         chosen_preset = Some(p.clone());
@@ -2386,10 +2662,12 @@ impl KTapApp {
                                 let auto = cur.is_empty()
                                     || self.builtin_names.contains(&cur)
                                     || cur == "Custom Profile"
+                                    || cur == "Custom Macro Profile"
                                     || cur.starts_with("Key Spammer")
                                     || cur.starts_with("Untitled");
                                 if auto {
                                     self.save_preset_modal = Some(String::new());
+                                    self.save_preset_focus_requested = true;
                                 } else if self.save_custom_preset_named(&cur) {
                                     // saved directly
                                 }
@@ -2398,16 +2676,32 @@ impl KTapApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ghost_button(ui, "Delete", TEXT_MUTED).clicked() {
+                                    let is_builtin =
+                                        self.builtin_names.contains(&self.profile.name);
+                                    let is_saved_custom = !is_builtin
+                                        && self.presets.iter().any(|p| p.name == self.profile.name);
+                                    let del_tip = if is_builtin {
+                                        "Built-in presets cannot be deleted"
+                                    } else if !is_saved_custom {
+                                        "Save as a custom preset first"
+                                    } else {
+                                        "Delete this custom preset"
+                                    };
+                                    let del_clicked = ui
+                                        .add_enabled_ui(is_saved_custom, |ui| {
+                                            ghost_button(ui, "Delete", TEXT_MUTED)
+                                                .on_hover_text(del_tip)
+                                                .on_disabled_hover_text(del_tip)
+                                                .clicked()
+                                        })
+                                        .inner;
+                                    if del_clicked {
                                         let name = self.profile.name.clone();
-                                        if self.builtin_names.contains(&name) {
-                                            self.show_toast(
-                                                "Built-in presets cannot be deleted.",
-                                                ToastLevel::Warning,
-                                                3,
-                                            );
-                                        } else if delete_custom_preset(&name, None) {
+                                        if delete_custom_preset(&name, None) {
                                             self.reload_presets_catalog();
+                                            self.app_config.preset_hotkeys.remove(&name);
+                                            self.rebind_hotkeys();
+                                            self.save_persistent_state();
                                             self.show_toast(
                                                 format!("Deleted custom preset '{name}'."),
                                                 ToastLevel::Info,
@@ -2467,7 +2761,7 @@ impl KTapApp {
                                 },
                             );
                         });
-                        let (st_text, st_color) = Self::status_badge_style(telem.state);
+                        let (st_text, st_color) = self.effective_status_badge(telem);
                         ui.label(RichText::new(st_text).size(14.0).strong().color(st_color));
                         ui.label(
                             RichText::new(format!(
@@ -2561,6 +2855,21 @@ impl KTapApp {
                             .changed()
                         {
                             self.save_persistent_state();
+                        }
+                        if let Some(ref tw) = self.profile.target_window {
+                            let lock_col = if telem.state == ExecutorState::PausedTarget {
+                                ACCENT_WARNING
+                            } else {
+                                ACCENT_PRIMARY
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("Lock: {tw}"))
+                                        .size(10.5)
+                                        .color(lock_col),
+                                )
+                                .truncate(),
+                            );
                         }
                     });
                 },
@@ -2717,15 +3026,16 @@ impl KTapApp {
                 self.focus_filter_requested = false;
                 filter_resp.request_focus();
             }
-            if !self.filter_query.is_empty() {
-                let clear_clicked = ghost_button(ui, "\u{00D7}", TEXT_MUTED)
+            if filter_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.filter_query.clear();
+                filter_resp.surrender_focus();
+            }
+            if !self.filter_query.is_empty()
+                && ghost_button(ui, "\u{00D7}", TEXT_MUTED)
                     .on_hover_text("Clear filter (Esc)")
-                    .clicked();
-                let clear_esc =
-                    filter_resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if clear_clicked || clear_esc {
-                    self.filter_query.clear();
-                }
+                    .clicked()
+            {
+                self.filter_query.clear();
             }
 
             let undo_len = self.undo_stack.len();
@@ -2746,10 +3056,11 @@ impl KTapApp {
                     self.redo();
                 }
             });
-            let has_actions = !self.profile.actions.is_empty();
-            ui.add_enabled_ui(has_actions, |ui| {
+            let has_waits = Self::has_wait_steps(&self.profile.actions);
+            ui.add_enabled_ui(has_waits, |ui| {
                 if styled_button(ui, "2\u{00D7}", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
                     .on_hover_text("Halve all wait durations (2\u{00D7} faster)")
+                    .on_disabled_hover_text("Add a Wait step to scale timings")
                     .clicked()
                 {
                     self.scale_wait_times(0.5);
@@ -2762,20 +3073,28 @@ impl KTapApp {
                     BORDER_SUBTLE,
                 )
                 .on_hover_text("Double all wait durations (2\u{00D7} slower)")
+                .on_disabled_hover_text("Add a Wait step to scale timings")
                 .clicked()
                 {
                     self.scale_wait_times(2.0);
                 }
-                if styled_button(ui, "All On", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
-                    .on_hover_text("Enable all steps in sequence")
-                    .clicked()
-                {
-                    self.record_undo();
-                    for a in &mut self.profile.actions {
-                        a.enabled = true;
+            });
+            ui.add_enabled_ui(
+                self.cached_enabled_count < self.profile.actions.len(),
+                |ui| {
+                    if styled_button(ui, "All On", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
+                        .on_hover_text("Enable all steps in sequence")
+                        .clicked()
+                    {
+                        self.record_undo();
+                        for a in &mut self.profile.actions {
+                            a.enabled = true;
+                        }
+                        self.on_sequence_mutated(true);
                     }
-                    self.on_sequence_mutated(true);
-                }
+                },
+            );
+            ui.add_enabled_ui(self.cached_enabled_count > 0, |ui| {
                 if styled_button(ui, "All Off", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
                     .on_hover_text("Disable all steps in sequence")
                     .clicked()
@@ -2786,6 +3105,8 @@ impl KTapApp {
                     }
                     self.on_sequence_mutated(true);
                 }
+            });
+            ui.add_enabled_ui(self.profile.actions.len() >= 2, |ui| {
                 if styled_button(ui, "Flip", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
                     .on_hover_text("Reverse step sequence order")
                     .clicked()
@@ -2798,16 +3119,29 @@ impl KTapApp {
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!(
+                let is_filtered =
+                    !self.filter_query.trim().is_empty() || self.step_filter != StepFilter::All;
+                let summary = if is_filtered {
+                    format!(
+                        "{}/{} shown \u{00B7} {} active \u{00B7} {}ms",
+                        visible.len(),
+                        self.profile.actions.len(),
+                        self.cached_enabled_count,
+                        self.cached_cycle_wait_ms
+                    )
+                } else {
+                    format!(
                         "{}/{} active \u{00B7} {}ms",
                         self.cached_enabled_count,
                         self.profile.actions.len(),
                         self.cached_cycle_wait_ms
-                    ))
-                    .monospace()
-                    .size(11.0)
-                    .color(TEXT_MUTED),
+                    )
+                };
+                ui.label(
+                    RichText::new(summary)
+                        .monospace()
+                        .size(11.0)
+                        .color(TEXT_MUTED),
                 );
             });
         });
@@ -2932,14 +3266,39 @@ impl KTapApp {
                         if visible.is_empty() {
                             let has_filter =
                                 !self.filter_query.trim().is_empty() || self.step_filter != StepFilter::All;
-                            let msg = if !self.profile.actions.is_empty() && has_filter {
-                                "No steps match the current filter."
+                            if !self.profile.actions.is_empty() && has_filter {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space((list_h * 0.28).max(16.0));
+                                    ui.label(
+                                        RichText::new("No steps match the current filter.")
+                                            .color(TEXT_MUTED)
+                                            .size(12.5),
+                                    );
+                                    ui.add_space(6.0);
+                                    if styled_button(
+                                        ui,
+                                        "Reset Filter",
+                                        BTN_NEUTRAL,
+                                        TEXT_PRIMARY,
+                                        BORDER_CONTROL,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.filter_query.clear();
+                                        self.step_filter = StepFilter::All;
+                                    }
+                                });
                             } else {
-                                "No steps in macro sequence.\nSelect a Template above or click '+ Key', '+ Wait', '+ Click' below."
-                            };
-                            ui.centered_and_justified(|ui| {
-                                ui.label(RichText::new(msg).color(TEXT_MUTED).size(12.5));
-                            });
+                                ui.centered_and_justified(|ui| {
+                                    ui.label(
+                                        RichText::new(
+                                            "No steps in macro sequence.\nSelect a Template above or click '+ Key', '+ Wait', '+ Click' below.",
+                                        )
+                                        .color(TEXT_MUTED)
+                                        .size(12.5),
+                                    );
+                                });
+                            }
                         } else {
                             let mut pending_toggle: Option<(usize, bool)> = None;
                             let mut pending_select: Option<usize> = None;
@@ -2948,6 +3307,7 @@ impl KTapApp {
                             let mut pending_down: Option<usize> = None;
                             let mut pending_dup: Option<usize> = None;
                             let mut pending_del: Option<usize> = None;
+                            let total_actions = self.profile.actions.len();
 
                             egui::ScrollArea::vertical()
                                 .id_salt("kf_timeline_scroll")
@@ -2964,6 +3324,16 @@ impl KTapApp {
                                         let is_selected = self.selected_step_index == Some(idx);
                                         let (badge_bg, badge_fg, stripe) =
                                             action_visual_style(act.action_type);
+                                        let stripe_col = if act.enabled {
+                                            stripe
+                                        } else {
+                                            Color32::from_rgba_unmultiplied(
+                                                stripe.r(),
+                                                stripe.g(),
+                                                stripe.b(),
+                                                85,
+                                            )
+                                        };
 
                                         let hover_id = ui.make_persistent_id(("step_card_hover", idx));
                                         let was_hovered =
@@ -2998,7 +3368,7 @@ impl KTapApp {
                                                     ui.painter().rect_filled(
                                                         stripe_rect,
                                                         Rounding::same(2.0),
-                                                        stripe,
+                                                        stripe_col,
                                                     );
 
                                                     let mut en = act.enabled;
@@ -3065,30 +3435,45 @@ impl KTapApp {
                                                                 "\u{00D7}",
                                                                 TEXT_MUTED,
                                                             )
+                                                            .on_hover_text("Delete step (Del)")
                                                             .clicked()
                                                             {
                                                                 pending_del = Some(idx);
                                                             }
                                                             if ghost_button(ui, "Dup", TEXT_MUTED)
+                                                                .on_hover_text("Duplicate step")
                                                                 .clicked()
                                                             {
                                                                 pending_dup = Some(idx);
                                                             }
-                                                            if ghost_button(
-                                                                ui,
-                                                                "Dn",
-                                                                TEXT_MUTED,
-                                                            )
-                                                            .clicked()
+                                                            if ui
+                                                                .add_enabled_ui(
+                                                                    idx + 1 < total_actions,
+                                                                    |ui| {
+                                                                        ghost_button(
+                                                                            ui, "Dn", TEXT_MUTED,
+                                                                        )
+                                                                        .on_hover_text(
+                                                                            "Move step down (Alt+Down)",
+                                                                        )
+                                                                        .clicked()
+                                                                    },
+                                                                )
+                                                                .inner
                                                             {
                                                                 pending_down = Some(idx);
                                                             }
-                                                            if ghost_button(
-                                                                ui,
-                                                                "Up",
-                                                                TEXT_MUTED,
-                                                            )
-                                                            .clicked()
+                                                            if ui
+                                                                .add_enabled_ui(idx > 0, |ui| {
+                                                                    ghost_button(
+                                                                        ui, "Up", TEXT_MUTED,
+                                                                    )
+                                                                    .on_hover_text(
+                                                                        "Move step up (Alt+Up)",
+                                                                    )
+                                                                    .clicked()
+                                                                })
+                                                                .inner
                                                             {
                                                                 pending_up = Some(idx);
                                                             }
@@ -3098,6 +3483,9 @@ impl KTapApp {
                                                                 BTN_NEUTRAL,
                                                                 TEXT_PRIMARY,
                                                                 BORDER_CONTROL,
+                                                            )
+                                                            .on_hover_text(
+                                                                "Edit step details (Enter / Dbl-Click)",
                                                             )
                                                             .clicked()
                                                             {
@@ -3245,15 +3633,20 @@ impl KTapApp {
                             self.step_dialog = Some(StepEditorState::for_new());
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if styled_button(
-                                ui,
-                                "Clear",
-                                Color32::TRANSPARENT,
-                                BTN_DANGER_SUBTLE_TEXT,
-                                BTN_DANGER_BORDER,
-                            )
-                            .clicked()
-                            {
+                            let clear_clicked = ui
+                                .add_enabled_ui(!self.profile.actions.is_empty(), |ui| {
+                                    styled_button(
+                                        ui,
+                                        "Clear",
+                                        Color32::TRANSPARENT,
+                                        BTN_DANGER_SUBTLE_TEXT,
+                                        BTN_DANGER_BORDER,
+                                    )
+                                    .on_hover_text("Remove all steps from sequence")
+                                    .clicked()
+                                })
+                                .inner;
+                            if clear_clicked && !self.profile.actions.is_empty() {
                                 if self.executor.is_running() {
                                     self.executor.stop(Duration::from_secs(2));
                                 }
@@ -3331,175 +3724,413 @@ impl KTapApp {
                         ui.add_space(8.0);
                         match self.inspector_tab {
                             InspectorTab::LoopKeys => {
-                                card_frame().show(ui, |ui| {
-                                    micro_heading(ui, "REPEAT MODE & TIMING");
-                                    ui.add_space(4.0);
-                                    egui::Frame::none()
-                                        .fill(BG_INPUT)
-                                        .rounding(Rounding::same(7.0))
-                                        .inner_margin(egui::Margin::same(2.0))
-                                        .show(ui, |ui| {
-                                            ui.columns(3, |cols| {
-                                                for (i, (m, lbl)) in [
-                                                    (RepeatMode::Count, "Fixed"),
-                                                    (RepeatMode::Infinite, "Infinite"),
-                                                    (RepeatMode::Duration, "Duration"),
-                                                ]
-                                                .into_iter()
-                                                .enumerate()
-                                                {
-                                                    let active = self.profile.repeat_mode == m;
-                                                    if cols[i]
-                                                        .add_sized(
-                                                            [cols[i].available_width(), 24.0],
-                                                            egui::Button::new(
-                                                                RichText::new(lbl)
-                                                                    .size(11.0)
-                                                                    .strong()
-                                                                    .color(TEXT_PRIMARY),
+                                egui::ScrollArea::vertical()
+                                    .id_salt("loop_inspector_scroll")
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        card_frame().show(ui, |ui| {
+                                            micro_heading(ui, "REPEAT MODE & TIMING");
+                                            ui.add_space(4.0);
+                                            egui::Frame::none()
+                                                .fill(BG_INPUT)
+                                                .rounding(Rounding::same(7.0))
+                                                .inner_margin(egui::Margin::same(2.0))
+                                                .show(ui, |ui| {
+                                                    ui.columns(3, |cols| {
+                                                        for (i, (m, lbl)) in [
+                                                            (RepeatMode::Count, "Fixed"),
+                                                            (RepeatMode::Infinite, "Infinite"),
+                                                            (RepeatMode::Duration, "Duration"),
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        {
+                                                            let active = self.profile.repeat_mode == m;
+                                                            if cols[i]
+                                                                .add_sized(
+                                                                    [cols[i].available_width(), 24.0],
+                                                                    egui::Button::new(
+                                                                        RichText::new(lbl)
+                                                                            .size(11.0)
+                                                                            .strong()
+                                                                            .color(TEXT_PRIMARY),
+                                                                    )
+                                                                    .fill(if active {
+                                                                        SEGMENT_ACTIVE
+                                                                    } else {
+                                                                        Color32::TRANSPARENT
+                                                                    })
+                                                                    .stroke(Stroke::NONE),
+                                                                )
+                                                                .clicked()
+                                                                && self.profile.repeat_mode != m
+                                                            {
+                                                                self.profile.repeat_mode = m;
+                                                                self.sync_profile_settings_to_ui();
+                                                                if self.sync_ui_settings_to_profile() {
+                                                                    self.save_persistent_state();
+                                                                }
+                                                            }
+                                                        }
+                                                    });
+                                                });
+
+                                            ui.add_space(6.0);
+                                            let mut loop_enter_hit = false;
+                                            egui::Grid::new("loop_grid")
+                                                .num_columns(2)
+                                                .spacing([8.0, 6.0])
+                                                .show(ui, |ui| {
+                                                    if self.profile.repeat_mode != RepeatMode::Infinite {
+                                                        let lbl = if self.profile.repeat_mode
+                                                            == RepeatMode::Count
+                                                        {
+                                                            "Repeat Count:"
+                                                        } else {
+                                                            "Duration (s):"
+                                                        };
+                                                        ui.label(
+                                                            RichText::new(lbl)
+                                                                .size(11.5)
+                                                                .color(TEXT_SECONDARY),
+                                                        );
+                                                        let resp = ui.add(
+                                                            egui::TextEdit::singleline(
+                                                                &mut self.repeat_val_str,
                                                             )
-                                                            .fill(if active {
-                                                                SEGMENT_ACTIVE
-                                                            } else {
-                                                                Color32::TRANSPARENT
-                                                            })
-                                                            .stroke(Stroke::NONE),
+                                                            .desired_width(90.0),
+                                                        );
+                                                        if resp.lost_focus()
+                                                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                                        {
+                                                            loop_enter_hit = true;
+                                                        }
+                                                        ui.end_row();
+                                                    }
+                                                    ui.label(
+                                                        RichText::new("Inter-Cycle Delay (ms):")
+                                                            .size(11.5)
+                                                            .color(TEXT_SECONDARY),
+                                                    );
+                                                    let resp = ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut self.cycle_delay_str,
+                                                        )
+                                                        .desired_width(90.0),
+                                                    );
+                                                    if resp.lost_focus()
+                                                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                                    {
+                                                        loop_enter_hit = true;
+                                                    }
+                                                    ui.end_row();
+                                                });
+                                            if loop_enter_hit && self.sync_ui_settings_to_profile() {
+                                                self.save_persistent_state();
+                                            }
+
+                                            ui.add_space(10.0);
+                                            micro_heading(ui, "GLOBAL HOTKEY BINDINGS");
+                                            ui.add_space(4.0);
+
+                                            for (lbl, target, val) in [
+                                                (
+                                                    "Start / Stop:",
+                                                    KeyCaptureTarget::HotkeyStart,
+                                                    &mut self.hk_start_str,
+                                                ),
+                                                (
+                                                    "Recorder:",
+                                                    KeyCaptureTarget::HotkeyRec,
+                                                    &mut self.hk_rec_str,
+                                                ),
+                                                (
+                                                    "Panic Stop:",
+                                                    KeyCaptureTarget::HotkeyPanic,
+                                                    &mut self.hk_panic_str,
+                                                ),
+                                            ] {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(lbl)
+                                                            .size(11.5)
+                                                            .color(TEXT_SECONDARY),
+                                                    );
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                        |ui| {
+                                                            let cap_on = self
+                                                                .key_capture_target
+                                                                .as_ref()
+                                                                == Some(&target);
+                                                            if styled_button(
+                                                                ui,
+                                                                if cap_on { "Press..." } else { "Bind" },
+                                                                if cap_on {
+                                                                    ACCENT_WARNING
+                                                                } else {
+                                                                    BTN_NEUTRAL
+                                                                },
+                                                                if cap_on {
+                                                                    Color32::from_rgb(0x09, 0x0A, 0x0D)
+                                                                } else {
+                                                                    TEXT_PRIMARY
+                                                                },
+                                                                BORDER_CONTROL,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.key_capture_target = if cap_on {
+                                                                    None
+                                                                } else {
+                                                                    Some(target)
+                                                                };
+                                                            }
+                                                            ui.add(
+                                                                egui::TextEdit::singleline(val)
+                                                                    .desired_width(72.0),
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                            }
+
+                                            let is_listed_preset =
+                                                self.presets.iter().any(|p| p.name == self.profile.name);
+                                            let cur_preset_name = self.profile.name.clone();
+                                            let bound_hk = self
+                                                .app_config
+                                                .preset_hotkeys
+                                                .get(&cur_preset_name)
+                                                .cloned();
+                                            let preset_cap_on = matches!(
+                                                &self.key_capture_target,
+                                                Some(KeyCaptureTarget::PresetSwitch(n)) if n == &cur_preset_name
+                                            );
+                                            ui.add_enabled_ui(is_listed_preset, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new("Preset Switch:")
+                                                            .size(11.5)
+                                                            .color(TEXT_SECONDARY),
+                                                    )
+                                                    .on_disabled_hover_text(
+                                                        "Save as a custom preset first to assign a quick-switch hotkey",
+                                                    );
+                                                    ui.with_layout(
+                                                        egui::Layout::right_to_left(egui::Align::Center),
+                                                        |ui| {
+                                                            if bound_hk.is_some()
+                                                                && ghost_button(
+                                                                    ui,
+                                                                    "\u{00D7}",
+                                                                    TEXT_MUTED,
+                                                                )
+                                                                .on_hover_text(
+                                                                    "Clear preset quick-switch hotkey",
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                self.app_config
+                                                                    .preset_hotkeys
+                                                                    .remove(&cur_preset_name);
+                                                                self.rebind_hotkeys();
+                                                                self.save_persistent_state();
+                                                            }
+                                                            if styled_button(
+                                                                ui,
+                                                                if preset_cap_on {
+                                                                    "Press..."
+                                                                } else {
+                                                                    "Bind"
+                                                                },
+                                                                if preset_cap_on {
+                                                                    ACCENT_WARNING
+                                                                } else {
+                                                                    BTN_NEUTRAL
+                                                                },
+                                                                if preset_cap_on {
+                                                                    Color32::from_rgb(
+                                                                        0x09, 0x0A, 0x0D,
+                                                                    )
+                                                                } else {
+                                                                    TEXT_PRIMARY
+                                                                },
+                                                                BORDER_CONTROL,
+                                                            )
+                                                            .on_disabled_hover_text(
+                                                                "Save as a custom preset first to assign a quick-switch hotkey",
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.key_capture_target = if preset_cap_on {
+                                                                    None
+                                                                } else {
+                                                                    Some(KeyCaptureTarget::PresetSwitch(
+                                                                        cur_preset_name.clone(),
+                                                                    ))
+                                                                };
+                                                            }
+                                                            let hk_lbl =
+                                                                bound_hk.as_deref().unwrap_or("None");
+                                                            egui::Frame::none()
+                                                                .fill(BG_INPUT)
+                                                                .stroke(Stroke::new(
+                                                                    1.0_f32,
+                                                                    BORDER_SUBTLE,
+                                                                ))
+                                                                .rounding(Rounding::same(5.0))
+                                                                .inner_margin(egui::Margin::symmetric(
+                                                                    8.0, 2.0,
+                                                                ))
+                                                                .show(ui, |ui| {
+                                                                    ui.label(
+                                                                        RichText::new(hk_lbl)
+                                                                            .monospace()
+                                                                            .size(11.0)
+                                                                            .color(if bound_hk.is_some() {
+                                                                                ACCENT_PRIMARY
+                                                                            } else {
+                                                                                TEXT_MUTED
+                                                                            }),
+                                                                    );
+                                                                });
+                                                        },
+                                                    );
+                                                });
+                                            });
+
+                                            ui.add_space(8.0);
+                                            if ui
+                                                .add_sized(
+                                                    [ui.available_width(), 28.0],
+                                                    egui::Button::new(
+                                                        RichText::new("Apply Loop & Hotkey Settings")
+                                                            .size(11.5)
+                                                            .strong()
+                                                            .color(ACCENT_SUCCESS),
+                                                    )
+                                                    .fill(SEGMENT_ACTIVE)
+                                                    .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
+                                                    .rounding(Rounding::same(7.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.sync_ui_settings_to_profile();
+                                                self.save_persistent_state();
+                                            }
+
+                                            ui.add_space(10.0);
+                                            micro_heading(ui, "ACTIVE-WINDOW TARGET LOCK");
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                let clear_w = if self.target_window_str.trim().is_empty()
+                                                {
+                                                    0.0
+                                                } else {
+                                                    24.0
+                                                };
+                                                let edit_w = (ui.available_width() - 62.0 - clear_w)
+                                                    .max(110.0);
+                                                let tw_resp = ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut self.target_window_str,
+                                                    )
+                                                    .desired_width(edit_w)
+                                                    .hint_text("Any window (unlocked)"),
+                                                );
+                                                if tw_resp.lost_focus()
+                                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                                    && self.sync_ui_settings_to_profile()
+                                                {
+                                                    self.save_persistent_state();
+                                                }
+                                                let can_pick =
+                                                    self.platform_caps.can_poll_active_window;
+                                                let is_picking = self.window_pick_deadline.is_some();
+                                                let (pick_lbl, pick_bg, pick_fg) =
+                                                    if let Some(dl) = self.window_pick_deadline {
+                                                        let rem = dl
+                                                            .saturating_duration_since(Instant::now())
+                                                            .as_secs_f32()
+                                                            .max(0.1);
+                                                        (
+                                                            format!("Pick {rem:.1}s"),
+                                                            ACCENT_WARNING,
+                                                            Color32::from_rgb(0x09, 0x0A, 0x0D),
+                                                        )
+                                                    } else {
+                                                        (
+                                                            "Pick".to_string(),
+                                                            BTN_NEUTRAL,
+                                                            TEXT_PRIMARY,
+                                                        )
+                                                    };
+                                                let pick_clicked = ui
+                                                    .add_enabled_ui(can_pick, |ui| {
+                                                        styled_button(
+                                                            ui,
+                                                            &pick_lbl,
+                                                            pick_bg,
+                                                            pick_fg,
+                                                            BORDER_CONTROL,
+                                                        )
+                                                        .on_hover_text(
+                                                            "Click, then switch to your target window within 3s (Esc cancels)",
+                                                        )
+                                                        .on_disabled_hover_text(
+                                                            "Active window inspection is not available on this display server",
                                                         )
                                                         .clicked()
-                                                        && self.profile.repeat_mode != m
-                                                    {
-                                                        self.profile.repeat_mode = m;
-                                                        self.sync_profile_settings_to_ui();
-                                                        self.sync_ui_settings_to_profile();
+                                                    })
+                                                    .inner;
+                                                if pick_clicked {
+                                                    if is_picking {
+                                                        self.window_pick_deadline = None;
+                                                    } else {
+                                                        self.key_capture_target = None;
+                                                        self.window_pick_deadline = Some(
+                                                            Instant::now()
+                                                                + Duration::from_secs(3),
+                                                        );
                                                     }
                                                 }
-                                            });
-                                        });
-
-                                    ui.add_space(6.0);
-                                    egui::Grid::new("loop_grid")
-                                        .num_columns(2)
-                                        .spacing([8.0, 6.0])
-                                        .show(ui, |ui| {
-                                            if self.profile.repeat_mode != RepeatMode::Infinite {
-                                                let lbl = if self.profile.repeat_mode
-                                                    == RepeatMode::Count
+                                                if !self.target_window_str.trim().is_empty()
+                                                    && ghost_button(ui, "\u{00D7}", TEXT_MUTED)
+                                                        .on_hover_text("Clear target window lock")
+                                                        .clicked()
                                                 {
-                                                    "Repeat Count:"
-                                                } else {
-                                                    "Duration (s):"
-                                                };
-                                                ui.label(
-                                                    RichText::new(lbl)
-                                                        .size(11.5)
-                                                        .color(TEXT_SECONDARY),
-                                                );
+                                                    self.target_window_str.clear();
+                                                    self.profile.target_window = None;
+                                                    self.save_persistent_state();
+                                                }
+                                            });
+                                            ui.add_space(2.0);
+                                            if self.window_pick_deadline.is_some() {
                                                 ui.add(
-                                                    egui::TextEdit::singleline(
-                                                        &mut self.repeat_val_str,
+                                                    egui::Label::new(
+                                                        RichText::new(
+                                                            "Switch to your target window now (Esc cancels)...",
+                                                        )
+                                                        .size(10.5)
+                                                        .color(ACCENT_WARNING),
                                                     )
-                                                    .desired_width(90.0),
+                                                    .wrap(),
                                                 );
-                                                ui.end_row();
-                                            }
-                                            ui.label(
-                                                RichText::new("Inter-Cycle Delay (ms):")
-                                                    .size(11.5)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                            ui.add(
-                                                egui::TextEdit::singleline(
-                                                    &mut self.cycle_delay_str,
-                                                )
-                                                .desired_width(90.0),
-                                            );
-                                            ui.end_row();
-                                        });
-
-                                    ui.add_space(10.0);
-                                    micro_heading(ui, "GLOBAL HOTKEY BINDINGS");
-                                    ui.add_space(4.0);
-
-                                    for (lbl, target, val) in [
-                                        (
-                                            "Start / Stop:",
-                                            KeyCaptureTarget::HotkeyStart,
-                                            &mut self.hk_start_str,
-                                        ),
-                                        (
-                                            "Recorder:",
-                                            KeyCaptureTarget::HotkeyRec,
-                                            &mut self.hk_rec_str,
-                                        ),
-                                        (
-                                            "Panic Stop:",
-                                            KeyCaptureTarget::HotkeyPanic,
-                                            &mut self.hk_panic_str,
-                                        ),
-                                    ] {
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(lbl)
-                                                    .size(11.5)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    let cap_on =
-                                                        self.key_capture_target == Some(target);
-                                                    if styled_button(
-                                                        ui,
-                                                        if cap_on { "Press..." } else { "Bind" },
-                                                        if cap_on {
-                                                            ACCENT_WARNING
-                                                        } else {
-                                                            BTN_NEUTRAL
-                                                        },
-                                                        if cap_on {
-                                                            Color32::from_rgb(0x09, 0x0A, 0x0D)
-                                                        } else {
-                                                            TEXT_PRIMARY
-                                                        },
-                                                        BORDER_CONTROL,
+                                            } else {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(
+                                                            "Auto-pauses & releases held keys whenever another window is focused.",
+                                                        )
+                                                        .size(10.5)
+                                                        .color(TEXT_MUTED),
                                                     )
-                                                    .clicked()
-                                                    {
-                                                        self.key_capture_target = if cap_on {
-                                                            None
-                                                        } else {
-                                                            Some(target)
-                                                        };
-                                                    }
-                                                    ui.add(
-                                                        egui::TextEdit::singleline(val)
-                                                            .desired_width(72.0),
-                                                    );
-                                                },
-                                            );
+                                                    .wrap(),
+                                                );
+                                            }
                                         });
-                                    }
-
-                                    ui.add_space(8.0);
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 28.0],
-                                            egui::Button::new(
-                                                RichText::new("Apply Loop & Hotkey Settings")
-                                                    .size(11.5)
-                                                    .strong()
-                                                    .color(ACCENT_SUCCESS),
-                                            )
-                                            .fill(SEGMENT_ACTIVE)
-                                            .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
-                                            .rounding(Rounding::same(7.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.sync_ui_settings_to_profile();
-                                        self.save_persistent_state();
-                                    }
-                                });
+                                    });
                             }
                             InspectorTab::Recorder => {
                                 card_frame().show(ui, |ui| {
@@ -3542,18 +4173,25 @@ impl KTapApp {
                                         self.toggle_recording();
                                     }
                                     ui.add_space(8.0);
-                                    ui.checkbox(
-                                        &mut self.rec_delays,
-                                        "Record delays between actions (>= 20ms)",
-                                    );
-                                    ui.checkbox(
-                                        &mut self.rec_merge_taps,
-                                        "Coalesce KeyDown + KeyUp into Press",
-                                    );
-                                    ui.checkbox(
-                                        &mut self.rec_capture_coords,
-                                        "Lock clicks to exact (X, Y) coordinates",
-                                    );
+                                    let rec_changed = ui
+                                        .checkbox(
+                                            &mut self.rec_delays,
+                                            "Record delays between actions (>= 20ms)",
+                                        )
+                                        .changed()
+                                        | ui.checkbox(
+                                            &mut self.rec_merge_taps,
+                                            "Coalesce KeyDown + KeyUp into Press",
+                                        )
+                                        .changed()
+                                        | ui.checkbox(
+                                            &mut self.rec_capture_coords,
+                                            "Lock clicks to exact (X, Y) coordinates",
+                                        )
+                                        .changed();
+                                    if rec_changed {
+                                        self.save_persistent_state();
+                                    }
                                     ui.add_space(8.0);
                                     ui.add(
                                         egui::Label::new(
@@ -3578,12 +4216,36 @@ impl KTapApp {
                                     } else {
                                         self.cached_sha256.clone()
                                     };
-                                    ui.label(
-                                        RichText::new(format!("SHA-256: {sha_short}"))
-                                            .monospace()
-                                            .size(11.0)
-                                            .color(ACCENT_SUCCESS),
-                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("SHA-256: {sha_short}"))
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(ACCENT_SUCCESS),
+                                        );
+                                        if !self.cached_sha256.is_empty() {
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ghost_button(ui, "Copy", TEXT_SECONDARY)
+                                                        .on_hover_text(
+                                                            "Copy full 64-character SHA-256 digest",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        ui.ctx().copy_text(
+                                                            self.cached_sha256.clone(),
+                                                        );
+                                                        self.show_toast(
+                                                            "Copied profile SHA-256 digest to clipboard.",
+                                                            ToastLevel::Info,
+                                                            3,
+                                                        );
+                                                    }
+                                                },
+                                            );
+                                        }
+                                    });
                                     ui.label(
                                         RichText::new(format!(
                                             "Complexity: {} / 5,000 steps | {} / 100,000 ops",
@@ -3602,39 +4264,113 @@ impl KTapApp {
                                             egui::ScrollArea::vertical()
                                                 .max_height((avail_h - 190.0).max(120.0))
                                                 .show(ui, |ui| {
-                                                    let report_str = if self.last_audit.is_clean() {
-                                                        "STATIC SECURITY AUDIT PASSED\n\n\
-                                                         \u{2022} Zero arbitrary code execution vectors\n\
-                                                         \u{2022} Safe cycle wait timing verified\n\
-                                                         \u{2022} All key/mouse down states balanced\n\
-                                                         \u{2022} No suspicious shell shortcuts detected"
-                                                            .to_string()
-                                                    } else {
-                                                        self.last_audit
-                                                            .findings
-                                                            .iter()
-                                                            .map(|f| {
-                                                                format!(
-                                                                    "[{}] ({}) {}\n  Detail: {}\n  Fix:    {}",
-                                                                    f.code,
-                                                                    f.severity.as_str().to_uppercase(),
-                                                                    f.title,
-                                                                    f.description,
-                                                                    f.remediation
+                                                    if self.last_audit.is_clean() {
+                                                        ui.label(
+                                                            RichText::new(
+                                                                "STATIC SECURITY AUDIT PASSED",
+                                                            )
+                                                            .monospace()
+                                                            .strong()
+                                                            .size(11.0)
+                                                            .color(ACCENT_SUCCESS),
+                                                        );
+                                                        ui.add_space(4.0);
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(
+                                                                    "\u{2022} Zero arbitrary code execution vectors\n\
+                                                                     \u{2022} Safe cycle wait timing verified\n\
+                                                                     \u{2022} All key/mouse down states balanced\n\
+                                                                     \u{2022} No suspicious shell shortcuts detected",
                                                                 )
-                                                            })
-                                                            .collect::<Vec<_>>()
-                                                            .join("\n\n")
-                                                    };
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(report_str)
                                                                 .monospace()
                                                                 .size(11.0)
-                                                                .color(TEXT_PRIMARY),
-                                                        )
-                                                        .wrap(),
-                                                    );
+                                                                .color(TEXT_SECONDARY),
+                                                            )
+                                                            .wrap(),
+                                                        );
+                                                    } else {
+                                                        for (idx, f) in self
+                                                            .last_audit
+                                                            .findings
+                                                            .iter()
+                                                            .enumerate()
+                                                        {
+                                                            if idx > 0 {
+                                                                ui.add_space(6.0);
+                                                            }
+                                                            let (bg, fg) = match f.severity {
+                                                                AuditSeverity::Critical => {
+                                                                    (BADGE_CRIT_BG, BADGE_CRIT_FG)
+                                                                }
+                                                                AuditSeverity::Warning => {
+                                                                    (BADGE_WARN_BG, BADGE_WARN_FG)
+                                                                }
+                                                                AuditSeverity::Info => {
+                                                                    (BANNER_INFO_BG, BANNER_INFO_FG)
+                                                                }
+                                                            };
+                                                            egui::Frame::none()
+                                                                .fill(BG_PANEL)
+                                                                .stroke(Stroke::new(
+                                                                    1.0_f32,
+                                                                    BORDER_SUBTLE,
+                                                                ))
+                                                                .rounding(Rounding::same(6.0))
+                                                                .inner_margin(egui::Margin::same(
+                                                                    7.0,
+                                                                ))
+                                                                .show(ui, |ui| {
+                                                                    ui.horizontal(|ui| {
+                                                                        pill_badge(
+                                                                            ui,
+                                                                            &format!(
+                                                                                "{} \u{00B7} {}",
+                                                                                f.code,
+                                                                                f.severity
+                                                                                    .as_str()
+                                                                                    .to_uppercase()
+                                                                            ),
+                                                                            bg,
+                                                                            fg,
+                                                                        );
+                                                                        ui.add(
+                                                                            egui::Label::new(
+                                                                                RichText::new(
+                                                                                    &f.title,
+                                                                                )
+                                                                                .size(11.0)
+                                                                                .strong()
+                                                                                .color(TEXT_PRIMARY),
+                                                                            )
+                                                                            .wrap(),
+                                                                        );
+                                                                    });
+                                                                    ui.add_space(2.0);
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(
+                                                                                &f.description,
+                                                                            )
+                                                                            .size(10.5)
+                                                                            .color(TEXT_SECONDARY),
+                                                                        )
+                                                                        .wrap(),
+                                                                    );
+                                                                    ui.add(
+                                                                        egui::Label::new(
+                                                                            RichText::new(format!(
+                                                                                "Fix: {}",
+                                                                                f.remediation
+                                                                            ))
+                                                                            .size(10.5)
+                                                                            .color(TEXT_MUTED),
+                                                                        )
+                                                                        .wrap(),
+                                                                    );
+                                                                });
+                                                        }
+                                                    }
                                                 });
                                         });
                                 });
@@ -3645,17 +4381,38 @@ impl KTapApp {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if styled_button(
-                                                ui,
-                                                "Clear",
-                                                BTN_NEUTRAL,
-                                                TEXT_SECONDARY,
-                                                BORDER_CONTROL,
-                                            )
-                                            .clicked()
-                                            {
-                                                self.console_lines.clear();
-                                            }
+                                            ui.add_enabled_ui(!self.console_lines.is_empty(), |ui| {
+                                                if styled_button(
+                                                    ui,
+                                                    "Clear",
+                                                    BTN_NEUTRAL,
+                                                    TEXT_SECONDARY,
+                                                    BORDER_CONTROL,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.console_lines.clear();
+                                                }
+                                                if styled_button(
+                                                    ui,
+                                                    "Copy",
+                                                    BTN_NEUTRAL,
+                                                    TEXT_SECONDARY,
+                                                    BORDER_CONTROL,
+                                                )
+                                                .on_hover_text("Copy event log to clipboard")
+                                                .clicked()
+                                                {
+                                                    ui.ctx().copy_text(
+                                                        self.console_lines.join("\n"),
+                                                    );
+                                                    self.show_toast(
+                                                        "Copied event log to clipboard.",
+                                                        ToastLevel::Info,
+                                                        3,
+                                                    );
+                                                }
+                                            });
                                         },
                                     );
                                 });
@@ -3707,7 +4464,7 @@ impl eframe::App for KTapApp {
         let is_running = self.executor.is_running()
             || matches!(
                 telem.state,
-                ExecutorState::Running | ExecutorState::Stopping
+                ExecutorState::Running | ExecutorState::PausedTarget | ExecutorState::Stopping
             );
         self.hotkey_manager
             .set_active_mode(is_running || self.recorder.is_recording());
@@ -3740,9 +4497,14 @@ impl eframe::App for KTapApp {
         self.handle_shortcuts(ctx, &visible);
 
         // Mini-HUD viewport if toggled on
-        if self.mini_hud_active && ctx.input(|i| i.viewport().minimized == Some(false) && i.focused)
+        if self.mini_hud_active
+            && self
+                .mini_hud_opened_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(400))
+            && ctx.input(|i| i.viewport().minimized == Some(false) && i.focused)
         {
             self.mini_hud_active = false;
+            self.mini_hud_opened_at = None;
         }
         if self.mini_hud_active {
             let cd_s = self.countdown_deadline.map(|d| {
@@ -3754,6 +4516,8 @@ impl eframe::App for KTapApp {
                 ctx,
                 &telem,
                 is_running,
+                self.recorder.is_recording(),
+                self.dry_run,
                 cd_s,
                 &self.profile.start_stop_hotkey,
                 &self.profile.panic_hotkey,
@@ -3763,6 +4527,7 @@ impl eframe::App for KTapApp {
                 MiniHudAction::PanicStop => self.trigger_panic_stop(),
                 MiniHudAction::Expand => {
                     self.mini_hud_active = false;
+                    self.mini_hud_opened_at = None;
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
@@ -3846,23 +4611,33 @@ impl eframe::App for KTapApp {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .fixed_size([360.0, 120.0])
+                .frame(
+                    egui::Frame::window(&ctx.style())
+                        .fill(BG_PANEL)
+                        .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::same(16.0)),
+                )
                 .show(ctx, |ui| {
-                    ui.label("Enter a name for your custom preset:");
-                    let enter = ui
-                        .add(
-                            egui::TextEdit::singleline(&mut name_buf)
-                                .desired_width(ui.available_width()),
-                        )
-                        .lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if styled_button(ui, "Cancel", BTN_NEUTRAL, TEXT_PRIMARY, BORDER_CONTROL)
-                            .clicked()
-                        {
-                            keep_open = false;
-                        }
+                    ui.set_width(340.0);
+                    ui.label(
+                        RichText::new("Enter a name for your custom preset:")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                    ui.add_space(4.0);
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut name_buf)
+                            .desired_width(ui.available_width())
+                            .hint_text("e.g. Farming Rotation"),
+                    );
+                    if self.save_preset_focus_requested {
+                        self.save_preset_focus_requested = false;
+                        resp.request_focus();
+                    }
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.add_space(10.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if enter
                             || styled_button(ui, "Save", CTA_SUCCESS, CTA_TEXT, CTA_SUCCESS)
                                 .clicked()
@@ -3872,10 +4647,17 @@ impl eframe::App for KTapApp {
                                 keep_open = false;
                             }
                         }
+                        if styled_button(ui, "Cancel", BTN_NEUTRAL, TEXT_PRIMARY, BORDER_CONTROL)
+                            .clicked()
+                        {
+                            keep_open = false;
+                        }
                     });
                 });
-            if keep_open {
+            if keep_open && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.save_preset_modal = Some(name_buf);
+            } else {
+                self.save_preset_focus_requested = false;
             }
         }
 
@@ -3883,8 +4665,13 @@ impl eframe::App for KTapApp {
         let high_freq = is_running
             || self.recorder.is_recording()
             || self.countdown_deadline.is_some()
+            || self.window_pick_deadline.is_some()
             || self.startup_update_checking
             || self.update_dialog.as_ref().is_some_and(|d| d.is_busy())
+            || self
+                .step_dialog
+                .as_ref()
+                .is_some_and(StepEditorState::is_picking_xy)
             || self.ss_slider_dirty_at.is_some();
         if high_freq {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -4065,6 +4852,8 @@ impl KTapApp {
                     let _ = crate::ui::mini_hud::draw_mini_hud_contents(
                         ctx,
                         &telem,
+                        false,
+                        false,
                         false,
                         None,
                         &self.app.profile.start_stop_hotkey,

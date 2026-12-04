@@ -24,6 +24,7 @@ pub struct PlatformInputCapabilities {
     pub can_inject: bool,
     pub can_poll_keys: bool,
     pub can_poll_cursor: bool,
+    pub can_poll_active_window: bool,
     pub requires_permission: bool,
     pub notice: String,
 }
@@ -140,6 +141,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
             can_inject: true,
             can_poll_keys: true,
             can_poll_cursor: true,
+            can_poll_active_window: true,
             requires_permission: false,
             notice: String::new(),
         }
@@ -161,6 +163,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
             can_inject: trusted,
             can_poll_keys: true,
             can_poll_cursor: true,
+            can_poll_active_window: true,
             requires_permission: !trusted,
             notice,
         }
@@ -184,6 +187,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: true,
                 can_poll_keys: can_poll,
                 can_poll_cursor: x11.available(),
+                can_poll_active_window: false,
                 requires_permission: !can_poll,
                 notice,
             };
@@ -196,6 +200,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: true,
                 can_poll_keys: true,
                 can_poll_cursor: true,
+                can_poll_active_window: false,
                 requires_permission: true,
                 notice: "Wayland detected: XWayland fallback active (injects into XWayland apps). Enable native Wayland `/dev/uinput` for all compositors (`ktap --wayland-setup`).".to_string(),
             };
@@ -209,6 +214,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: false,
                 can_poll_keys: uinput.can_poll_evdev(),
                 can_poll_cursor: false,
+                can_poll_active_window: false,
                 requires_permission: true,
                 notice: format!(
                     "Native Wayland requires `/dev/uinput` access ({reason}). Copy & run the udev setup command or use Dry-Run Simulation."
@@ -223,6 +229,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: true,
                 can_poll_keys: true,
                 can_poll_cursor: true,
+                can_poll_active_window: true,
                 requires_permission: false,
                 notice: String::new(),
             }
@@ -233,6 +240,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: true,
                 can_poll_keys: uinput.can_poll_evdev(),
                 can_poll_cursor: false,
+                can_poll_active_window: false,
                 requires_permission: false,
                 notice: String::new(),
             }
@@ -249,6 +257,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
                 can_inject: false,
                 can_poll_keys: false,
                 can_poll_cursor: false,
+                can_poll_active_window: false,
                 requires_permission: false,
                 notice: format!(
                     "Linux X11/XTest & /dev/uinput unavailable{detail}. Install libx11/libxtst, configure uinput, or use Dry-Run Simulation."
@@ -264,6 +273,7 @@ pub fn get_platform_capabilities() -> PlatformInputCapabilities {
             can_inject: false,
             can_poll_keys: false,
             can_poll_cursor: false,
+            can_poll_active_window: false,
             requires_permission: false,
             notice: String::new(),
         }
@@ -384,5 +394,30 @@ pub fn platform_get_cursor_pos() -> (i64, i64) {
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         (0, 0)
+    }
+}
+
+/// Query the currently focused application window title across Windows, macOS, and Linux X11.
+pub fn platform_get_active_window_title() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        crate::engine::platform_win32::get_active_window_title()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::engine::platform_macos::get_active_window_title()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let x11 = shared_linux_poll_backend();
+        if x11.available() && !is_wayland_session() {
+            x11.get_active_window_title()
+        } else {
+            None
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        None
     }
 }

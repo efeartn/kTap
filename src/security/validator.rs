@@ -39,6 +39,7 @@ pub const ALLOWED_PROFILE_KEYS: &[&str] = &[
     "start_stop_hotkey",
     "panic_hotkey",
     "record_hotkey",
+    "target_window",
     "created_at",
     "updated_at",
     "actions",

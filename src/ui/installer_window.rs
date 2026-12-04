@@ -21,6 +21,12 @@ pub enum InstallerMode {
     Uninstall,
 }
 
+fn nearest_existing_dir(path: &std::path::Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|p| p.is_dir())
+        .map(std::path::Path::to_path_buf)
+}
+
 pub struct InstallerWindow {
     mode: InstallerMode,
     target_dir: PathBuf,
@@ -66,7 +72,7 @@ impl InstallerWindow {
             format!("kTap {ver} Setup")
         };
         let mut vp = egui::ViewportBuilder::default()
-            .with_inner_size([540.0, 440.0])
+            .with_inner_size([560.0, 465.0])
             .with_resizable(false);
         if let Some(icon) = load_window_icon_data() {
             vp = vp.with_icon(icon);
@@ -203,41 +209,53 @@ impl eframe::App for InstallerWindow {
                         .rounding(Rounding::same(8.0))
                         .inner_margin(egui::Margin::symmetric(10.0, 7.0))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(self.target_dir.to_string_lossy().as_ref())
-                                            .monospace()
-                                            .size(11.5)
-                                            .color(TEXT_PRIMARY),
-                                    )
-                                    .truncate(),
-                                );
-                                if self.mode == InstallerMode::Setup {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if styled_button(
-                                                ui,
-                                                "Browse...",
-                                                BTN_NEUTRAL,
-                                                TEXT_PRIMARY,
-                                                BORDER_CONTROL,
-                                            )
-                                            .clicked()
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if self.mode == InstallerMode::Setup {
+                                        let browse_clicked = ui
+                                            .add_enabled_ui(!self.finished, |ui| {
+                                                styled_button(
+                                                    ui,
+                                                    "Browse...",
+                                                    BTN_NEUTRAL,
+                                                    TEXT_PRIMARY,
+                                                    BORDER_CONTROL,
+                                                )
+                                                .clicked()
+                                            })
+                                            .inner;
+                                        if browse_clicked {
+                                            let mut dlg = rfd::FileDialog::new()
+                                                .set_title("Select Installation Folder");
+                                            if let Some(dir) =
+                                                nearest_existing_dir(&self.target_dir)
                                             {
-                                                if let Some(chosen) = rfd::FileDialog::new()
-                                                    .set_title("Select Installation Folder")
-                                                    .set_directory(&self.target_dir)
-                                                    .pick_folder()
-                                                {
-                                                    self.target_dir = chosen;
-                                                }
+                                                dlg = dlg.set_directory(dir);
                                             }
+                                            if let Some(chosen) = dlg.pick_folder() {
+                                                self.target_dir = chosen;
+                                            }
+                                        }
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(
+                                                        self.target_dir.to_string_lossy().as_ref(),
+                                                    )
+                                                    .monospace()
+                                                    .size(11.5)
+                                                    .color(TEXT_PRIMARY),
+                                                )
+                                                .truncate(),
+                                            );
                                         },
                                     );
-                                }
-                            });
+                                },
+                            );
                         });
                 });
 
@@ -247,53 +265,55 @@ impl eframe::App for InstallerWindow {
                 card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let config_dir = get_config_dir(None);
-                    if self.mode == InstallerMode::Setup {
-                        ui.checkbox(&mut self.desktop_shortcut, "Create Desktop shortcut");
-                        let menu_lbl = if cfg!(target_os = "windows") {
-                            "Create Start Menu shortcut"
-                        } else if cfg!(target_os = "linux") {
-                            "Create Application Menu launcher (.desktop)"
+                    ui.add_enabled_ui(!self.finished, |ui| {
+                        if self.mode == InstallerMode::Setup {
+                            ui.checkbox(&mut self.desktop_shortcut, "Create Desktop shortcut");
+                            let menu_lbl = if cfg!(target_os = "windows") {
+                                "Create Start Menu shortcut"
+                            } else if cfg!(target_os = "linux") {
+                                "Create Application Menu launcher (.desktop)"
+                            } else {
+                                "Create Applications shortcut"
+                            };
+                            ui.checkbox(&mut self.start_menu_shortcut, menu_lbl);
+                            ui.checkbox(
+                                &mut self.launch_after,
+                                "Launch kTap when setup finishes",
+                            );
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "Configs & saved macros in {} are automatically preserved.",
+                                        config_dir.display()
+                                    ))
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
+                                )
+                                .wrap(),
+                            );
                         } else {
-                            "Create Applications shortcut"
-                        };
-                        ui.checkbox(&mut self.start_menu_shortcut, menu_lbl);
-                        ui.checkbox(
-                            &mut self.launch_after,
-                            "Launch kTap when setup finishes",
-                        );
-                        ui.add_space(6.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!(
-                                    "Configs & saved macros in {} are automatically preserved.",
-                                    config_dir.display()
-                                ))
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                            )
-                            .wrap(),
-                        );
-                    } else {
-                        ui.checkbox(
-                            &mut self.purge_data,
-                            RichText::new(
-                                "Also delete my saved macros, custom presets & configuration",
-                            )
-                            .strong(),
-                        );
-                        ui.add_space(6.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!(
-                                    "Left unchecked, your saved data in {} remains safe for future reinstalls.",
-                                    config_dir.display()
-                                ))
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                            )
-                            .wrap(),
-                        );
-                    }
+                            ui.checkbox(
+                                &mut self.purge_data,
+                                RichText::new(
+                                    "Also delete my saved macros, custom presets & configuration",
+                                )
+                                .strong(),
+                            );
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "Left unchecked, your saved data in {} remains safe for future reinstalls.",
+                                        config_dir.display()
+                                    ))
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    });
                 });
 
                 ui.add_space(12.0);

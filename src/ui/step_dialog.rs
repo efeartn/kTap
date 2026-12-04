@@ -1,5 +1,7 @@
 //! Modal dialog for creating or editing a single MacroAction step.
 
+use std::time::{Duration, Instant};
+
 use egui::{Color32, Context, RichText, Rounding, Stroke};
 
 use crate::engine::platform::{get_platform_capabilities, platform_get_cursor_pos};
@@ -9,8 +11,8 @@ use crate::models::action::{
 use crate::models::dsl::{format_actions_to_dsl, parse_quick_expression};
 use crate::models::keymap::{format_egui_key_combo, list_common_keys};
 use crate::ui::theme::{
-    styled_button, ACCENT_DANGER, ACCENT_WARNING, BG_CARD, BG_ELEVATED, BG_INPUT, BORDER_CONTROL,
-    BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    styled_button, ACCENT_DANGER, ACCENT_WARNING, BG_CARD, BORDER_CONTROL, BORDER_SUBTLE,
+    BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
 fn action_type_label(t: ActionType) -> &'static str {
@@ -82,10 +84,16 @@ pub struct StepEditorState {
     pub initial_repeat_dsl: Option<String>,
     pub initial_repeat_subs: Vec<MacroAction>,
     pub capturing_key: bool,
+    pub picking_xy_deadline: Option<Instant>,
+    pick_xy_backup: Option<(String, String)>,
     pub error: String,
 }
 
 impl StepEditorState {
+    pub fn is_picking_xy(&self) -> bool {
+        self.picking_xy_deadline.is_some()
+    }
+
     pub fn for_new() -> Self {
         Self {
             edit_id: None,
@@ -108,6 +116,8 @@ impl StepEditorState {
             initial_repeat_dsl: None,
             initial_repeat_subs: Vec::new(),
             capturing_key: false,
+            picking_xy_deadline: None,
+            pick_xy_backup: None,
             error: String::new(),
         }
     }
@@ -260,8 +270,56 @@ impl StepEditorState {
         Ok(act)
     }
 
+    fn draw_pick_xy_button(&mut self, ui: &mut egui::Ui) {
+        let can_poll = get_platform_capabilities().can_poll_cursor;
+        let is_picking = self.picking_xy_deadline.is_some();
+        let (btn_txt, btn_bg, btn_fg, hover) = if let Some(dl) = self.picking_xy_deadline {
+            let rem = dl
+                .saturating_duration_since(Instant::now())
+                .as_secs_f32()
+                .max(0.1);
+            (
+                format!("Pick {rem:.1}s"),
+                ACCENT_WARNING,
+                Color32::from_rgb(0x09, 0x0A, 0x0D),
+                "Live cursor capture active \u{2014} click to cancel and restore previous XY",
+            )
+        } else {
+            (
+                "Pick XY".to_string(),
+                BTN_NEUTRAL,
+                TEXT_PRIMARY,
+                "Start 3s live cursor capture (move cursor to target; Space locks now, Esc cancels)",
+            )
+        };
+        let clicked = ui
+            .add_enabled_ui(can_poll, |ui| {
+                styled_button(ui, &btn_txt, btn_bg, btn_fg, BORDER_CONTROL)
+                    .on_hover_text(hover)
+                    .on_disabled_hover_text(
+                        "Cursor position polling is not available on this display server",
+                    )
+                    .clicked()
+            })
+            .inner;
+        if clicked {
+            if is_picking {
+                if let Some((bx, by)) = self.pick_xy_backup.take() {
+                    self.x_str = bx;
+                    self.y_str = by;
+                }
+                self.picking_xy_deadline = None;
+            } else {
+                self.capturing_key = false;
+                self.pick_xy_backup = Some((self.x_str.clone(), self.y_str.clone()));
+                self.picking_xy_deadline = Some(Instant::now() + Duration::from_secs(3));
+            }
+        }
+    }
+
     pub fn show(&mut self, ctx: &Context) -> StepDialogOutcome {
         let mut outcome = StepDialogOutcome::Open;
+        let mut escape_consumed = false;
 
         if self.capturing_key {
             let mut captured: Option<String> = None;
@@ -285,13 +343,43 @@ impl StepEditorState {
             });
             if cancel {
                 self.capturing_key = false;
+                escape_consumed = true;
             } else if let Some(c) = captured {
                 self.key = c;
                 self.capturing_key = false;
             }
         }
 
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
+        if let Some(deadline) = self.picking_xy_deadline {
+            let (cx, cy) = platform_get_cursor_pos();
+            self.x_str = cx.to_string();
+            self.y_str = cy.to_string();
+            let (esc_hit, lock_hit) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Space)
+                        || (!i.modifiers.command && i.key_pressed(egui::Key::Enter)),
+                )
+            });
+            if esc_hit {
+                if let Some((bx, by)) = self.pick_xy_backup.take() {
+                    self.x_str = bx;
+                    self.y_str = by;
+                }
+                self.picking_xy_deadline = None;
+                escape_consumed = true;
+            } else if lock_hit || Instant::now() >= deadline {
+                self.picking_xy_deadline = None;
+                self.pick_xy_backup = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+
+        if !self.capturing_key
+            && self.picking_xy_deadline.is_none()
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+        {
             match self.build_validated() {
                 Ok(action) => {
                     return StepDialogOutcome::Saved {
@@ -314,7 +402,6 @@ impl StepEditorState {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .fixed_size([480.0, 400.0])
             .frame(
                 egui::Frame::window(&ctx.style())
                     .fill(crate::ui::theme::BG_PANEL)
@@ -323,6 +410,7 @@ impl StepEditorState {
                     .inner_margin(egui::Margin::same(16.0)),
             )
             .show(ctx, |ui| {
+                ui.set_width(448.0);
                 ui.label(
                     RichText::new(if self.edit_id.is_some() {
                         "Edit Action Step"
@@ -369,6 +457,8 @@ impl StepEditorState {
                                                 .clicked()
                                             {
                                                 self.capturing_key = false;
+                                                self.picking_xy_deadline = None;
+                                                self.pick_xy_backup = None;
                                                 self.error.clear();
                                                 if t == ActionType::MouseMove
                                                     && self.x_str.is_empty()
@@ -504,15 +594,20 @@ impl StepEditorState {
                                             });
                                         ui.end_row();
 
-                                        ui.label(
-                                            RichText::new("Hold Duration (ms):")
-                                                .color(TEXT_SECONDARY),
-                                        );
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.hold_ms_str)
-                                                .desired_width(100.0),
-                                        );
-                                        ui.end_row();
+                                        if matches!(
+                                            self.click_type,
+                                            ClickType::Single | ClickType::Double
+                                        ) {
+                                            ui.label(
+                                                RichText::new("Hold Duration (ms):")
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.hold_ms_str)
+                                                    .desired_width(100.0),
+                                            );
+                                            ui.end_row();
+                                        }
 
                                         ui.label(
                                             RichText::new("Coordinates (X, Y):")
@@ -529,20 +624,7 @@ impl StepEditorState {
                                                     .desired_width(68.0)
                                                     .hint_text("Curr Y"),
                                             );
-                                            if styled_button(
-                                                ui,
-                                                "Pick XY",
-                                                BTN_NEUTRAL,
-                                                TEXT_PRIMARY,
-                                                BORDER_CONTROL,
-                                            )
-                                            .clicked()
-                                                && get_platform_capabilities().can_poll_cursor
-                                            {
-                                                let (cx, cy) = platform_get_cursor_pos();
-                                                self.x_str = cx.to_string();
-                                                self.y_str = cy.to_string();
-                                            }
+                                            self.draw_pick_xy_button(ui);
                                         });
                                         ui.end_row();
                                     }
@@ -576,20 +658,7 @@ impl StepEditorState {
                                                 egui::TextEdit::singleline(&mut self.y_str)
                                                     .desired_width(72.0),
                                             );
-                                            if styled_button(
-                                                ui,
-                                                "Pick XY",
-                                                BTN_NEUTRAL,
-                                                TEXT_PRIMARY,
-                                                BORDER_CONTROL,
-                                            )
-                                            .clicked()
-                                                && get_platform_capabilities().can_poll_cursor
-                                            {
-                                                let (cx, cy) = platform_get_cursor_pos();
-                                                self.x_str = cx.to_string();
-                                                self.y_str = cy.to_string();
-                                            }
+                                            self.draw_pick_xy_button(ui);
                                         });
                                         ui.end_row();
                                     }
@@ -669,6 +738,17 @@ impl StepEditorState {
                                 );
                             }
                         }
+
+                        if self.picking_xy_deadline.is_some() {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(
+                                    "Move cursor to target \u{2014} locks automatically (Space/Enter locks now, Esc cancels).",
+                                )
+                                .size(11.0)
+                                .color(ACCENT_WARNING),
+                            );
+                        }
                     });
 
                 if !self.error.is_empty() {
@@ -709,11 +789,14 @@ impl StepEditorState {
                         }
                     });
                 });
-                let _ = BG_ELEVATED;
-                let _ = BG_INPUT;
             });
 
-        if close_clicked || ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.capturing_key {
+        if close_clicked
+            || (!escape_consumed
+                && !self.capturing_key
+                && self.picking_xy_deadline.is_none()
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        {
             return StepDialogOutcome::Cancelled;
         }
         outcome

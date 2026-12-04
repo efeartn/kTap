@@ -16,20 +16,25 @@ pub enum MiniHudAction {
     Expand,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show_mini_hud(
     ctx: &Context,
     telem: &ExecutionTelemetry,
     is_running: bool,
+    is_recording: bool,
+    dry_run: bool,
     countdown_rem_s: Option<f32>,
     start_hk: &str,
     panic_hk: &str,
 ) -> MiniHudAction {
     let mut result = MiniHudAction::None;
 
+    let extra_chars = (start_hk.len() + panic_hk.len()).saturating_sub(6);
+    let hud_w = (432.0 + extra_chars as f32 * 7.5).clamp(432.0, 560.0);
     let vp_id = ViewportId::from_hash_of("ktap_mini_hud");
     let builder = ViewportBuilder::default()
         .with_title("kTap HUD")
-        .with_inner_size([432.0, 70.0])
+        .with_inner_size([hud_w, 70.0])
         .with_resizable(false)
         .with_always_on_top();
 
@@ -41,6 +46,8 @@ pub fn show_mini_hud(
                 hud_ctx,
                 telem,
                 is_running,
+                is_recording,
+                dry_run,
                 countdown_rem_s,
                 start_hk,
                 panic_hk,
@@ -51,18 +58,25 @@ pub fn show_mini_hud(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_mini_hud_contents(
     hud_ctx: &Context,
     telem: &ExecutionTelemetry,
     is_running: bool,
+    is_recording: bool,
+    dry_run: bool,
     countdown_rem_s: Option<f32>,
     start_hk: &str,
     panic_hk: &str,
 ) -> MiniHudAction {
     let mut result = MiniHudAction::None;
 
-    let (state_text, state_color, is_active) = if is_running {
+    let (state_text, state_color, is_active) = if telem.state == ExecutorState::PausedTarget {
+        ("\u{2022} WAITING".to_string(), ACCENT_WARNING, true)
+    } else if is_running {
         ("\u{2022} RUNNING".to_string(), ACCENT_PRIMARY, true)
+    } else if is_recording {
+        ("\u{2022} RECORDING".to_string(), ACCENT_WARNING, false)
     } else if let Some(rem) = countdown_rem_s {
         (format!("{rem:.1}s"), ACCENT_WARNING, true)
     } else {
@@ -71,6 +85,11 @@ pub fn draw_mini_hud_contents(
             ExecutorState::Error => ("\u{2022} ERROR".to_string(), ACCENT_DANGER, false),
             _ => ("\u{2022} READY".to_string(), ACCENT_SUCCESS, false),
         }
+    };
+    let sub_text = if dry_run {
+        format!("{} cycles \u{00B7} DRY", telem.cycles_completed)
+    } else {
+        format!("{} cycles", telem.cycles_completed)
     };
 
     egui::CentralPanel::default()
@@ -95,7 +114,7 @@ pub fn draw_mini_hud_contents(
                                     .color(state_color),
                             );
                             ui.label(
-                                RichText::new(format!("{} cycles", telem.cycles_completed))
+                                RichText::new(sub_text)
                                     .monospace()
                                     .size(11.0)
                                     .color(TEXT_SECONDARY),

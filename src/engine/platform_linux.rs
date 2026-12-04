@@ -1,7 +1,7 @@
 //! Linux X11 / XTest runtime-loaded input backend with graceful Wayland/headless fallback.
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CStr};
 use std::sync::Mutex;
 
 use libloading::Library;
@@ -104,6 +104,24 @@ type FnXQueryPointer = unsafe extern "C" fn(
     *mut c_int,
     *mut c_uint,
 ) -> c_int;
+type FnXInternAtom = unsafe extern "C" fn(*mut c_void, *const c_char, c_int) -> c_ulong;
+type FnXGetWindowProperty = unsafe extern "C" fn(
+    *mut c_void,
+    c_ulong,
+    c_ulong,
+    c_long,
+    c_long,
+    c_int,
+    c_ulong,
+    *mut c_ulong,
+    *mut c_int,
+    *mut c_ulong,
+    *mut c_ulong,
+    *mut *mut u8,
+) -> c_int;
+type FnXFree = unsafe extern "C" fn(*mut c_void) -> c_int;
+type FnXGetInputFocus = unsafe extern "C" fn(*mut c_void, *mut c_ulong, *mut c_int) -> c_int;
+type FnXFetchName = unsafe extern "C" fn(*mut c_void, c_ulong, *mut *mut c_char) -> c_int;
 
 type FnXTestQueryExtension =
     unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int, *mut c_int, *mut c_int) -> c_int;
@@ -125,6 +143,11 @@ struct X11Api {
     keysym_to_keycode: FnXKeysymToKeycode,
     query_keymap: FnXQueryKeymap,
     query_pointer: FnXQueryPointer,
+    intern_atom: Option<FnXInternAtom>,
+    get_window_property: Option<FnXGetWindowProperty>,
+    x_free: Option<FnXFree>,
+    get_input_focus: Option<FnXGetInputFocus>,
+    fetch_name: Option<FnXFetchName>,
     fake_key_event: FnXTestFakeKeyEvent,
     fake_button_event: FnXTestFakeButtonEvent,
     fake_motion_event: FnXTestFakeMotionEvent,
@@ -188,6 +211,23 @@ impl X11Api {
             let query_pointer: FnXQueryPointer = *x11_lib
                 .get::<FnXQueryPointer>(b"XQueryPointer\0")
                 .map_err(|e| e.to_string())?;
+            let intern_atom = x11_lib
+                .get::<FnXInternAtom>(b"XInternAtom\0")
+                .ok()
+                .map(|s| *s);
+            let get_window_property = x11_lib
+                .get::<FnXGetWindowProperty>(b"XGetWindowProperty\0")
+                .ok()
+                .map(|s| *s);
+            let x_free = x11_lib.get::<FnXFree>(b"XFree\0").ok().map(|s| *s);
+            let get_input_focus = x11_lib
+                .get::<FnXGetInputFocus>(b"XGetInputFocus\0")
+                .ok()
+                .map(|s| *s);
+            let fetch_name = x11_lib
+                .get::<FnXFetchName>(b"XFetchName\0")
+                .ok()
+                .map(|s| *s);
 
             let query_ext: FnXTestQueryExtension = *xtst_lib
                 .get::<FnXTestQueryExtension>(b"XTestQueryExtension\0")
@@ -230,6 +270,11 @@ impl X11Api {
                 keysym_to_keycode,
                 query_keymap,
                 query_pointer,
+                intern_atom,
+                get_window_property,
+                x_free,
+                get_input_focus,
+                fetch_name,
                 fake_key_event,
                 fake_button_event,
                 fake_motion_event,
@@ -274,6 +319,117 @@ impl X11Api {
             (0, 0, 0)
         } else {
             (i64::from(root_x), i64::from(root_y), mask)
+        }
+    }
+
+    fn get_active_window_title(&self) -> Option<String> {
+        let intern_atom = self.intern_atom?;
+        let get_prop = self.get_window_property?;
+        let xfree = self.x_free?;
+
+        unsafe {
+            let net_active = intern_atom(self.display, b"_NET_ACTIVE_WINDOW\0".as_ptr().cast(), 1);
+            let mut active_win: c_ulong = 0;
+            if net_active != 0 {
+                let mut actual_type: c_ulong = 0;
+                let mut actual_format: c_int = 0;
+                let mut nitems: c_ulong = 0;
+                let mut bytes_after: c_ulong = 0;
+                let mut prop: *mut u8 = std::ptr::null_mut();
+                let rc = get_prop(
+                    self.display,
+                    self.root_window,
+                    net_active,
+                    0,
+                    1,
+                    0,
+                    33, // XA_WINDOW
+                    &mut actual_type,
+                    &mut actual_format,
+                    &mut nitems,
+                    &mut bytes_after,
+                    &mut prop,
+                );
+                if rc == 0 && !prop.is_null() {
+                    if actual_format == 32 && nitems >= 1 {
+                        active_win = std::ptr::read_unaligned(prop as *const c_ulong);
+                    }
+                    let _ = xfree(prop.cast());
+                }
+            }
+            if active_win == 0 {
+                if let Some(get_focus) = self.get_input_focus {
+                    let mut revert: c_int = 0;
+                    let _ = get_focus(self.display, &mut active_win, &mut revert);
+                }
+            }
+            if active_win <= 1 {
+                return None;
+            }
+
+            let net_wm_name = intern_atom(self.display, b"_NET_WM_NAME\0".as_ptr().cast(), 1);
+            let utf8_type = intern_atom(self.display, b"UTF8_STRING\0".as_ptr().cast(), 1);
+            if net_wm_name != 0 && utf8_type != 0 {
+                let mut actual_type: c_ulong = 0;
+                let mut actual_format: c_int = 0;
+                let mut nitems: c_ulong = 0;
+                let mut bytes_after: c_ulong = 0;
+                let mut prop: *mut u8 = std::ptr::null_mut();
+                let rc = get_prop(
+                    self.display,
+                    active_win,
+                    net_wm_name,
+                    0,
+                    1024,
+                    0,
+                    utf8_type,
+                    &mut actual_type,
+                    &mut actual_format,
+                    &mut nitems,
+                    &mut bytes_after,
+                    &mut prop,
+                );
+                if rc == 0 && !prop.is_null() {
+                    let result = if actual_format == 8 && nitems > 0 {
+                        let slice = std::slice::from_raw_parts(prop, nitems as usize);
+                        let s = String::from_utf8_lossy(slice).trim().to_string();
+                        if s.is_empty() {
+                            None
+                        } else {
+                            Some(s)
+                        }
+                    } else {
+                        None
+                    };
+                    let _ = xfree(prop.cast());
+                    if result.is_some() {
+                        return result;
+                    }
+                }
+            }
+
+            if let Some(fetch_name) = self.fetch_name {
+                let mut name_ptr: *mut c_char = std::ptr::null_mut();
+                let rc = fetch_name(self.display, active_win, &mut name_ptr);
+                if !name_ptr.is_null() {
+                    let title = if rc != 0 {
+                        let s = CStr::from_ptr(name_ptr)
+                            .to_string_lossy()
+                            .trim()
+                            .to_string();
+                        if s.is_empty() {
+                            None
+                        } else {
+                            Some(s)
+                        }
+                    } else {
+                        None
+                    };
+                    let _ = xfree(name_ptr.cast());
+                    return title;
+                }
+            }
+            None
         }
     }
 }
@@ -384,6 +540,11 @@ impl LinuxX11InputBackend {
     pub fn is_mouse_down(&self, vk: u16) -> bool {
         let (_, ms) = self.get_pressed_states(&[], &[vk]);
         ms.get(&vk).copied().unwrap_or(false)
+    }
+
+    pub fn get_active_window_title(&self) -> Option<String> {
+        let st = self.state.lock().expect("linux lock");
+        st.api.as_ref().and_then(X11Api::get_active_window_title)
     }
 }
 

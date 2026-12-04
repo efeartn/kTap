@@ -1,7 +1,7 @@
 //! macOS CoreGraphics CGEvent input injection, polling, and Accessibility detection.
 
 use std::collections::HashSet;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CStr};
 use std::sync::Mutex;
 
 use crate::engine::backend::{InputBackend, KTAP_EXTRA_INFO};
@@ -28,6 +28,9 @@ const CG_FLAG_SHIFT: u64 = 0x0002_0000;
 const CG_FLAG_CONTROL: u64 = 0x0004_0000;
 const CG_FLAG_ALTERNATE: u64 = 0x0008_0000;
 const CG_FLAG_COMMAND: u64 = 0x0010_0000;
+const CG_WINDOW_LIST_OPT_ONSCREEN_EXCLUDE_DESKTOP: u32 = 1 | 16;
+const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const K_CF_NUMBER_SINT32_TYPE: isize = 3;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -64,11 +67,27 @@ extern "C" {
     fn CGEventPost(tap: u32, event: *mut c_void);
     fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
     fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(cf: *const c_void);
+    fn CFArrayGetCount(the_array: *const c_void) -> isize;
+    fn CFArrayGetValueAtIndex(the_array: *const c_void, idx: isize) -> *const c_void;
+    fn CFDictionaryGetValue(the_dict: *const c_void, key: *const c_void) -> *const c_void;
+    fn CFNumberGetValue(number: *const c_void, the_type: isize, value_ptr: *mut c_void) -> u8;
+    fn CFStringCreateWithCString(
+        alloc: *const c_void,
+        c_str: *const c_char,
+        encoding: u32,
+    ) -> *const c_void;
+    fn CFStringGetCString(
+        the_string: *const c_void,
+        buffer: *mut c_char,
+        buffer_size: isize,
+        encoding: u32,
+    ) -> u8;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -274,6 +293,102 @@ pub fn get_system_cursor_pos() -> (i64, i64) {
         let loc = CGEventGetLocation(evt);
         CFRelease(evt);
         (loc.x.round() as i64, loc.y.round() as i64)
+    }
+}
+
+unsafe fn cf_string_to_rust(cf_str: *const c_void) -> Option<String> {
+    if cf_str.is_null() {
+        return None;
+    }
+    let mut buf = [0 as c_char; 512];
+    if CFStringGetCString(
+        cf_str,
+        buf.as_mut_ptr(),
+        buf.len() as isize,
+        CF_STRING_ENCODING_UTF8,
+    ) == 0
+    {
+        return None;
+    }
+    let s = CStr::from_ptr(buf.as_ptr())
+        .to_string_lossy()
+        .trim()
+        .to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// Query the frontmost normal application window title (`Owner - Window`) on macOS.
+pub fn get_active_window_title() -> Option<String> {
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(CG_WINDOW_LIST_OPT_ONSCREEN_EXCLUDE_DESKTOP, 0);
+        if list.is_null() {
+            return None;
+        }
+        let key_layer = CFStringCreateWithCString(
+            std::ptr::null(),
+            b"kCGWindowLayer\0".as_ptr().cast(),
+            CF_STRING_ENCODING_UTF8,
+        );
+        let key_owner = CFStringCreateWithCString(
+            std::ptr::null(),
+            b"kCGWindowOwnerName\0".as_ptr().cast(),
+            CF_STRING_ENCODING_UTF8,
+        );
+        let key_name = CFStringCreateWithCString(
+            std::ptr::null(),
+            b"kCGWindowName\0".as_ptr().cast(),
+            CF_STRING_ENCODING_UTF8,
+        );
+
+        let mut result = None;
+        if !key_layer.is_null() && !key_owner.is_null() && !key_name.is_null() {
+            let count = CFArrayGetCount(list);
+            for i in 0..count {
+                let dict = CFArrayGetValueAtIndex(list, i);
+                if dict.is_null() {
+                    continue;
+                }
+                let layer_val = CFDictionaryGetValue(dict, key_layer);
+                let mut layer: i32 = -1;
+                if layer_val.is_null()
+                    || CFNumberGetValue(
+                        layer_val,
+                        K_CF_NUMBER_SINT32_TYPE,
+                        (&mut layer as *mut i32).cast(),
+                    ) == 0
+                    || layer != 0
+                {
+                    continue;
+                }
+                let owner = cf_string_to_rust(CFDictionaryGetValue(dict, key_owner));
+                let name = cf_string_to_rust(CFDictionaryGetValue(dict, key_name));
+                result = match (owner, name) {
+                    (Some(o), Some(n)) if !n.eq_ignore_ascii_case(&o) => Some(format!("{o} - {n}")),
+                    (Some(o), _) => Some(o),
+                    (None, Some(n)) => Some(n),
+                    (None, None) => None,
+                };
+                if result.is_some() {
+                    break;
+                }
+            }
+        }
+
+        if !key_layer.is_null() {
+            CFRelease(key_layer);
+        }
+        if !key_owner.is_null() {
+            CFRelease(key_owner);
+        }
+        if !key_name.is_null() {
+            CFRelease(key_name);
+        }
+        CFRelease(list);
+        result
     }
 }
 

@@ -127,6 +127,7 @@ pub struct AppConfig {
     pub simple_clicker: SimpleClickerConfig,
     pub simple_spammer: SimpleSpammerConfig,
     pub recorder_settings: RecorderSettingsConfig,
+    pub preset_hotkeys: BTreeMap<String, String>,
 }
 
 impl Default for AppConfig {
@@ -147,6 +148,7 @@ impl Default for AppConfig {
             simple_clicker: SimpleClickerConfig::default(),
             simple_spammer: SimpleSpammerConfig::default(),
             recorder_settings: RecorderSettingsConfig::default(),
+            preset_hotkeys: BTreeMap::new(),
         }
     }
 }
@@ -289,6 +291,29 @@ fn normalize_recorder_settings(raw: Option<&Value>) -> RecorderSettingsConfig {
     }
 }
 
+fn normalize_preset_hotkeys(raw: Option<&Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = raw.and_then(Value::as_object) else {
+        return out;
+    };
+    for (name, val) in obj {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty()
+            || trimmed_name.chars().count() > 100
+            || trimmed_name.chars().any(char::is_control)
+        {
+            continue;
+        }
+        let Some(combo_raw) = val.as_str() else {
+            continue;
+        };
+        if let Ok(combo) = normalize_key_combo(combo_raw) {
+            out.insert(trimmed_name.to_string(), combo);
+        }
+    }
+    out
+}
+
 impl AppConfig {
     pub fn sanitize(&mut self) {
         self.schema_version = self.schema_version.clamp(1, 10_000);
@@ -310,6 +335,34 @@ impl AppConfig {
             normalize_key_combo(&self.panic_hotkey).unwrap_or_else(|_| "F12".to_string());
         self.start_countdown_sec = self.start_countdown_sec.clamp(0, 10);
         self.simple_spammer.interval_ms = self.simple_spammer.interval_ms.clamp(1, 3_600_000);
+
+        let control = [
+            self.start_stop_hotkey.as_str(),
+            self.record_hotkey.as_str(),
+            self.panic_hotkey.as_str(),
+        ];
+        let mut seen_combos = std::collections::HashSet::new();
+        let mut clean_map = BTreeMap::new();
+        for (name, combo_raw) in &self.preset_hotkeys {
+            if clean_map.len() >= 50 {
+                break;
+            }
+            let trimmed_name = name.trim();
+            if trimmed_name.is_empty()
+                || trimmed_name.chars().count() > 100
+                || trimmed_name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let Ok(combo) = normalize_key_combo(combo_raw) else {
+                continue;
+            };
+            if control.contains(&combo.as_str()) || !seen_combos.insert(combo.clone()) {
+                continue;
+            }
+            clean_map.insert(trimmed_name.to_string(), combo);
+        }
+        self.preset_hotkeys = clean_map;
     }
 
     pub fn from_json_value(data: &Value) -> Self {
@@ -332,6 +385,7 @@ impl AppConfig {
             simple_clicker: normalize_simple_clicker(obj.get("simple_clicker")),
             simple_spammer: normalize_simple_spammer(obj.get("simple_spammer")),
             recorder_settings: normalize_recorder_settings(obj.get("recorder_settings")),
+            preset_hotkeys: normalize_preset_hotkeys(obj.get("preset_hotkeys")),
         };
         cfg.sanitize();
         cfg
@@ -396,6 +450,12 @@ impl AppConfig {
             "recorder_settings".into(),
             serde_json::to_value(&self.recorder_settings).unwrap_or(Value::Null),
         );
+        let ph_obj: Map<String, Value> = self
+            .preset_hotkeys
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
+        map.insert("preset_hotkeys".into(), Value::Object(ph_obj));
         Value::Object(map)
     }
 }

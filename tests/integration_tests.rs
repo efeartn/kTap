@@ -10,7 +10,7 @@ use ktap::config::{
     CONFIG_BACKUP_FILENAME, CONFIG_FILENAME, LEGACY_ACTIVE_PROFILE_FILENAME,
 };
 use ktap::engine::backend::{DryRunBackend, KTAP_EXTRA_INFO};
-use ktap::engine::executor::{ExecutorState, MacroExecutor};
+use ktap::engine::executor::{window_title_matches, ExecutorState, MacroExecutor};
 use ktap::engine::hotkeys::GlobalHotkeyManager;
 use ktap::engine::recorder::{MacroRecorder, RecorderConfig};
 use ktap::installer::{
@@ -102,6 +102,15 @@ fn test_actions_dsl_and_presets_roundtrip() {
     assert_eq!(nested[2].move_mode, MoveMode::Relative);
     assert_eq!(nested[3].scroll_dy, -3);
 
+    let trailing_rel = parse_quick_expression("Move (+120, -40) rel -> Move (500, 500)").unwrap();
+    assert_eq!(trailing_rel.len(), 2);
+    assert_eq!(trailing_rel[0].move_mode, MoveMode::Relative);
+    assert_eq!(trailing_rel[0].x, Some(120));
+    assert_eq!(trailing_rel[0].y, Some(-40));
+    assert_eq!(trailing_rel[1].move_mode, MoveMode::Absolute);
+    assert_eq!(trailing_rel[1].x, Some(500));
+    assert_eq!(trailing_rel[1].y, Some(500));
+
     // Validation boundaries
     assert!(make_wait(0, 0, "").is_err());
     assert!(make_mouse_scroll(0, 0, "").is_err());
@@ -176,6 +185,18 @@ fn test_sha256_python_v1_parity_and_security_guards() {
     assert_eq!(reloaded.name, prof.name);
     let env = build_signed_envelope(&mut prof).unwrap();
     assert_eq!(env["ktap_format"], ENVELOPE_FORMAT_ID);
+    assert!(prof.to_payload_value().get("target_window").is_none());
+
+    // Profile with target_window validates, signs, and reloads cleanly
+    let tw_path = tmp.path().join("target_locked.ktap.json");
+    let mut tw_prof = MacroProfile {
+        target_window: Some("  Notepad  ".to_string()),
+        ..create_default_profile()
+    };
+    save_profile_secure(&mut tw_prof, &tw_path).unwrap();
+    let (tw_loaded, tw_sig_ok) = load_profile_secure(&tw_path, true).unwrap();
+    assert!(tw_sig_ok);
+    assert_eq!(tw_loaded.target_window.as_deref(), Some("Notepad"));
 }
 
 #[test]
@@ -235,6 +256,130 @@ fn test_executor_panic_killswitch_and_recorder() {
     assert_eq!(exec2.telemetry().state, ExecutorState::PanicAborted);
     assert!(backend2.held_keys().is_empty());
     assert!(backend2.held_buttons().is_empty());
+
+    // Duration limit clamps long mid-cycle Wait cleanly without overrunning
+    let backend_dur = Arc::new(DryRunBackend::default());
+    let exec_dur = MacroExecutor::new(backend_dur.clone(), 1.0, None);
+    let mut dur_prof = MacroProfile {
+        repeat_mode: RepeatMode::Duration,
+        repeat_duration_s: 0.15,
+        inter_cycle_delay_ms: 0,
+        actions: vec![
+            make_key_down("Shift", "").unwrap(),
+            make_wait(5000, 0, "").unwrap(),
+            make_key_press("E", 25, "").unwrap(),
+        ],
+        ..MacroProfile::default()
+    };
+    dur_prof.validate().unwrap();
+    let started = std::time::Instant::now();
+    let dur_telem = exec_dur.run_blocking(dur_prof).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "Duration mode overran repeat_duration_s: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(dur_telem.state, ExecutorState::Idle);
+    assert!(backend_dur.held_keys().is_empty());
+    assert!(!backend_dur.events().iter().any(|e| e.target == "E"));
+
+    // Window title matcher edge cases
+    assert!(window_title_matches("", None));
+    assert!(window_title_matches("   ", Some("Anything")));
+    assert!(!window_title_matches("Minecraft", None));
+    assert!(window_title_matches(
+        "minecraft",
+        Some("Minecraft 1.21 - Survival")
+    ));
+    assert!(!window_title_matches("Minecraft", Some("Discord")));
+
+    // Active-Window Target Lock pauses while unfocused, releases held keys, and resumes on focus
+    let focus_title = Arc::new(std::sync::Mutex::new(Some("Discord".to_string())));
+    let focus_ref = Arc::clone(&focus_title);
+    let backend_lock = Arc::new(DryRunBackend::default());
+    let exec_lock = MacroExecutor::new(backend_lock.clone(), 0.05, None);
+    exec_lock.set_window_title_provider(move || focus_ref.lock().unwrap().clone());
+    let mut lock_prof = MacroProfile {
+        repeat_mode: RepeatMode::Count,
+        repeat_count: 1,
+        inter_cycle_delay_ms: 0,
+        target_window: Some("Minecraft".to_string()),
+        actions: vec![make_key_press("E", 10, "").unwrap()],
+        ..MacroProfile::default()
+    };
+    lock_prof.validate().unwrap();
+    assert!(exec_lock.start(lock_prof).unwrap());
+
+    let wait_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while exec_lock.telemetry().state != ExecutorState::PausedTarget
+        && std::time::Instant::now() < wait_deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(exec_lock.telemetry().state, ExecutorState::PausedTarget);
+    assert!(exec_lock.is_running());
+    assert_eq!(exec_lock.telemetry().actions_executed, 0);
+    assert!(backend_lock.events().is_empty());
+
+    *focus_title.lock().unwrap() = Some("Minecraft 1.21".to_string());
+    let done_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while exec_lock.is_running() && std::time::Instant::now() < done_deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lock_telem = exec_lock.telemetry();
+    assert_eq!(lock_telem.state, ExecutorState::Idle);
+    assert_eq!(lock_telem.cycles_completed, 1);
+    assert!(backend_lock.events().iter().any(|e| e.target == "E"));
+    assert!(backend_lock.held_keys().is_empty());
+
+    // Mid-hold Alt-Tab immediately releases held Shift on entering PausedTarget
+    let backend_mid = Arc::new(DryRunBackend::default());
+    let backend_mid_probe = Arc::clone(&backend_mid);
+    let resume_focus = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let resume_probe = Arc::clone(&resume_focus);
+    let exec_mid = MacroExecutor::new(backend_mid.clone(), 0.05, None);
+    exec_mid.set_window_title_provider(move || {
+        if backend_mid_probe.held_keys().contains("Shift")
+            && !resume_probe.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            Some("Discord".to_string())
+        } else {
+            Some("Minecraft".to_string())
+        }
+    });
+    let mut mid_prof = MacroProfile {
+        repeat_mode: RepeatMode::Count,
+        repeat_count: 1,
+        inter_cycle_delay_ms: 0,
+        target_window: Some("Minecraft".to_string()),
+        actions: vec![
+            make_key_down("Shift", "").unwrap(),
+            make_wait(10, 0, "").unwrap(),
+            make_key_press("E", 10, "").unwrap(),
+        ],
+        ..MacroProfile::default()
+    };
+    mid_prof.validate().unwrap();
+    assert!(exec_mid.start(mid_prof).unwrap());
+
+    let mid_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while exec_mid.telemetry().state != ExecutorState::PausedTarget
+        && std::time::Instant::now() < mid_deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(exec_mid.telemetry().state, ExecutorState::PausedTarget);
+    assert!(backend_mid.held_keys().is_empty());
+    assert!(!backend_mid.events().iter().any(|e| e.target == "E"));
+
+    resume_focus.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mid_done = std::time::Instant::now() + Duration::from_secs(2);
+    while exec_mid.is_running() && std::time::Instant::now() < mid_done {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(exec_mid.telemetry().state, ExecutorState::Idle);
+    assert!(backend_mid.events().iter().any(|e| e.target == "E"));
+    assert!(backend_mid.held_keys().is_empty());
 
     // Recorder coalescing & synthetic ignore
     let rec = MacroRecorder::new(RecorderConfig {
@@ -347,6 +492,33 @@ fn test_config_persistence_backup_and_legacy_migration() {
 
     // Unisolated dir resolution still honors custom path override
     let _ = get_config_dir(Some(dir));
+
+    // AppConfig preset_hotkeys roundtrip, control-hotkey conflict filter & combo deduplication
+    let mut hk_cfg = AppConfig::default();
+    hk_cfg
+        .preset_hotkeys
+        .insert("Alpha".to_string(), "f8".to_string());
+    hk_cfg
+        .preset_hotkeys
+        .insert("Beta".to_string(), "F8".to_string()); // duplicate combo with Alpha
+    hk_cfg
+        .preset_hotkeys
+        .insert("Conflict".to_string(), "F6".to_string()); // collides with start_stop_hotkey
+    hk_cfg
+        .preset_hotkeys
+        .insert("My Farm".to_string(), "ctrl+f1".to_string());
+    save_app_config(&hk_cfg, Some(dir)).unwrap();
+    let hk_loaded = load_app_config(Some(dir));
+    assert_eq!(
+        hk_loaded.preset_hotkeys.get("Alpha").map(String::as_str),
+        Some("F8")
+    );
+    assert!(!hk_loaded.preset_hotkeys.contains_key("Beta"));
+    assert!(!hk_loaded.preset_hotkeys.contains_key("Conflict"));
+    assert_eq!(
+        hk_loaded.preset_hotkeys.get("My Farm").map(String::as_str),
+        Some("Ctrl+F1")
+    );
 }
 
 #[test]

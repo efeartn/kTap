@@ -19,6 +19,7 @@ use crate::security::validator::{validate_profile_complexity, MIN_SAFE_CYCLE_DEL
 pub enum ExecutorState {
     Idle,
     Running,
+    PausedTarget,
     Stopping,
     PanicAborted,
     Error,
@@ -29,11 +30,24 @@ impl ExecutorState {
         match self {
             Self::Idle => "idle",
             Self::Running => "running",
+            Self::PausedTarget => "paused_target",
             Self::Stopping => "stopping",
             Self::PanicAborted => "panic_aborted",
             Self::Error => "error",
         }
     }
+}
+
+/// Case-insensitive substring check matching a target window filter against the active window title.
+pub fn window_title_matches(target: &str, active_title: Option<&str>) -> bool {
+    let needle = target.trim();
+    if needle.is_empty() {
+        return true;
+    }
+    let Some(title) = active_title else {
+        return false;
+    };
+    title.to_lowercase().contains(&needle.to_lowercase())
 }
 
 /// Snapshot of live execution metrics.
@@ -62,11 +76,13 @@ impl Default for ExecutionTelemetry {
 
 struct SharedControl {
     backend: Arc<dyn InputBackend>,
+    window_title_provider: Arc<dyn Fn() -> Option<String> + Send + Sync>,
     stop_requested: bool,
     panic_flag: bool,
     running: bool,
     telemetry: ExecutionTelemetry,
     start_instant: Option<Instant>,
+    duration_deadline: Option<Instant>,
     held_key_order: Vec<KeyInfo>,
     held_keys: HashMap<u16, KeyInfo>,
     held_buttons: HashSet<MouseButton>,
@@ -131,11 +147,15 @@ impl MacroExecutor {
         Self {
             ctrl: Arc::new(Mutex::new(SharedControl {
                 backend,
+                window_title_provider: Arc::new(
+                    crate::engine::platform::platform_get_active_window_title,
+                ),
                 stop_requested: false,
                 panic_flag: false,
                 running: false,
                 telemetry: ExecutionTelemetry::default(),
                 start_instant: None,
+                duration_deadline: None,
                 held_key_order: Vec::new(),
                 held_keys: HashMap::new(),
                 held_buttons: HashSet::new(),
@@ -156,12 +176,20 @@ impl MacroExecutor {
         Ok(())
     }
 
+    pub fn set_window_title_provider<F>(&self, provider: F)
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        let mut st = self.ctrl.lock().expect("executor lock");
+        st.window_title_provider = Arc::new(provider);
+    }
+
     pub fn is_running(&self) -> bool {
         let st = self.ctrl.lock().expect("executor lock");
         st.running
             || matches!(
                 st.telemetry.state,
-                ExecutorState::Running | ExecutorState::Stopping
+                ExecutorState::Running | ExecutorState::PausedTarget | ExecutorState::Stopping
             )
     }
 
@@ -195,10 +223,16 @@ impl MacroExecutor {
                 if st.running {
                     return Ok(false);
                 }
+                let now = Instant::now();
                 st.stop_requested = false;
                 st.panic_flag = false;
                 st.running = true;
-                st.start_instant = Some(Instant::now());
+                st.start_instant = Some(now);
+                st.duration_deadline = if profile.repeat_mode == RepeatMode::Duration {
+                    Some(now + Duration::from_secs_f64(profile.repeat_duration_s))
+                } else {
+                    None
+                };
                 st.telemetry = ExecutionTelemetry {
                     state: ExecutorState::Running,
                     ..ExecutionTelemetry::default()
@@ -224,10 +258,16 @@ impl MacroExecutor {
             if st.running {
                 return Err("Executor is already running.".to_string());
             }
+            let now = Instant::now();
             st.stop_requested = false;
             st.panic_flag = false;
             st.running = true;
-            st.start_instant = Some(Instant::now());
+            st.start_instant = Some(now);
+            st.duration_deadline = if profile.repeat_mode == RepeatMode::Duration {
+                Some(now + Duration::from_secs_f64(profile.repeat_duration_s))
+            } else {
+                None
+            };
             st.telemetry = ExecutionTelemetry {
                 state: ExecutorState::Running,
                 ..ExecutionTelemetry::default()
@@ -366,6 +406,11 @@ impl MacroExecutor {
                 }
 
                 let cycle_start = Instant::now();
+                if let Some(ref tw) = profile.target_window {
+                    if !Self::wait_for_target_window(&ctrl, &cv, tw) {
+                        break;
+                    }
+                }
                 Self::execute_action_list(&ctrl, &cv, &compiled_actions, &profile)?;
 
                 let has_more_cycles = {
@@ -419,6 +464,7 @@ impl MacroExecutor {
         } else if st.telemetry.state != ExecutorState::Error {
             st.telemetry.state = ExecutorState::Idle;
         }
+        st.duration_deadline = None;
         st.running = false;
     }
 
@@ -429,6 +475,11 @@ impl MacroExecutor {
         profile: &MacroProfile,
     ) -> Result<(), String> {
         for action in actions {
+            if let Some(ref tw) = profile.target_window {
+                if !Self::wait_for_target_window(ctrl, cv, tw) {
+                    return Ok(());
+                }
+            }
             {
                 let mut st = ctrl.lock().expect("executor lock");
                 if st.stop_requested {
@@ -624,10 +675,25 @@ impl MacroExecutor {
         }
         let duration_s = (effective_ms / 1000.0) * st.time_scale;
         if duration_s <= 0.0 {
+            if st
+                .duration_deadline
+                .is_some_and(|dur_end| Instant::now() >= dur_end)
+            {
+                st.stop_requested = true;
+            }
             return;
         }
         let target_dur = Duration::from_secs_f64(duration_s);
-        let deadline = Instant::now() + target_dur;
+        let mut deadline = Instant::now() + target_dur;
+        if let Some(dur_end) = st.duration_deadline {
+            if Instant::now() >= dur_end {
+                st.stop_requested = true;
+                return;
+            }
+            if dur_end < deadline {
+                deadline = dur_end;
+            }
+        }
         while !st.stop_requested {
             let now = Instant::now();
             if now >= deadline {
@@ -639,6 +705,93 @@ impl MacroExecutor {
             st = guard;
             if timeout_res.timed_out() {
                 break;
+            }
+        }
+        if st
+            .duration_deadline
+            .is_some_and(|dur_end| Instant::now() >= dur_end)
+        {
+            st.stop_requested = true;
+        }
+    }
+
+    fn wait_for_target_window(
+        ctrl: &Arc<Mutex<SharedControl>>,
+        cv: &Arc<Condvar>,
+        target: &str,
+    ) -> bool {
+        let needle = target.trim();
+        if needle.is_empty() {
+            return true;
+        }
+        let provider = {
+            let st = ctrl.lock().expect("executor lock");
+            if st.stop_requested {
+                return false;
+            }
+            Arc::clone(&st.window_title_provider)
+        };
+        let active = provider();
+        if window_title_matches(needle, active.as_deref()) {
+            let mut st = ctrl.lock().expect("executor lock");
+            if st.stop_requested {
+                return false;
+            }
+            if st.telemetry.state == ExecutorState::PausedTarget {
+                st.telemetry.state = ExecutorState::Running;
+            }
+            return true;
+        }
+
+        {
+            let mut st = ctrl.lock().expect("executor lock");
+            if st.stop_requested {
+                return false;
+            }
+            Self::release_all_held_locked(&mut st);
+            st.telemetry.state = ExecutorState::PausedTarget;
+            st.telemetry.current_action_id = None;
+        }
+
+        loop {
+            {
+                let mut st = ctrl.lock().expect("executor lock");
+                if st.stop_requested {
+                    return false;
+                }
+                let mut wait_dur = Duration::from_millis(50);
+                if let Some(dur_end) = st.duration_deadline {
+                    let now = Instant::now();
+                    if now >= dur_end {
+                        st.stop_requested = true;
+                        return false;
+                    }
+                    let rem = dur_end.saturating_duration_since(now);
+                    if rem < wait_dur {
+                        wait_dur = rem;
+                    }
+                }
+                let (guard, _) = cv.wait_timeout(st, wait_dur).expect("condvar wait");
+                st = guard;
+                if st.stop_requested {
+                    return false;
+                }
+                if st
+                    .duration_deadline
+                    .is_some_and(|dur_end| Instant::now() >= dur_end)
+                {
+                    st.stop_requested = true;
+                    return false;
+                }
+            }
+            let active = provider();
+            if window_title_matches(needle, active.as_deref()) {
+                let mut st = ctrl.lock().expect("executor lock");
+                if st.stop_requested {
+                    return false;
+                }
+                st.telemetry.state = ExecutorState::Running;
+                return true;
             }
         }
     }
