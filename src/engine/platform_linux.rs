@@ -328,7 +328,7 @@ impl X11Api {
         let xfree = self.x_free?;
 
         unsafe {
-            let net_active = intern_atom(self.display, b"_NET_ACTIVE_WINDOW\0".as_ptr().cast(), 1);
+            let net_active = intern_atom(self.display, c"_NET_ACTIVE_WINDOW".as_ptr(), 1);
             let mut active_win: c_ulong = 0;
             if net_active != 0 {
                 let mut actual_type: c_ulong = 0;
@@ -367,8 +367,8 @@ impl X11Api {
                 return None;
             }
 
-            let net_wm_name = intern_atom(self.display, b"_NET_WM_NAME\0".as_ptr().cast(), 1);
-            let utf8_type = intern_atom(self.display, b"UTF8_STRING\0".as_ptr().cast(), 1);
+            let net_wm_name = intern_atom(self.display, c"_NET_WM_NAME".as_ptr(), 1);
+            let utf8_type = intern_atom(self.display, c"UTF8_STRING".as_ptr(), 1);
             if net_wm_name != 0 && utf8_type != 0 {
                 let mut actual_type: c_ulong = 0;
                 let mut actual_format: c_int = 0;

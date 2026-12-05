@@ -330,17 +330,17 @@ pub fn get_active_window_title() -> Option<String> {
         }
         let key_layer = CFStringCreateWithCString(
             std::ptr::null(),
-            b"kCGWindowLayer\0".as_ptr().cast(),
+            c"kCGWindowLayer".as_ptr(),
             CF_STRING_ENCODING_UTF8,
         );
         let key_owner = CFStringCreateWithCString(
             std::ptr::null(),
-            b"kCGWindowOwnerName\0".as_ptr().cast(),
+            c"kCGWindowOwnerName".as_ptr(),
             CF_STRING_ENCODING_UTF8,
         );
         let key_name = CFStringCreateWithCString(
             std::ptr::null(),
-            b"kCGWindowName\0".as_ptr().cast(),
+            c"kCGWindowName".as_ptr(),
             CF_STRING_ENCODING_UTF8,
         );
 

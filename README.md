@@ -26,7 +26,7 @@ Free, Open-Source (`GPL-3.0-or-later`), Cybersecurity-Hardened, Obsidian & Mint 
 <div align="center">
   <img src="docs/screenshots/studio_mode.png" alt="kTap 1.0.0 Studio Mode Desktop Interface" width="100%" />
   <br />
-  <sub><b>kTap 1.0.0 Studio Mode</b> — Minimalist Obsidian &amp; Mint Emerald workspace featuring the <b>4-Card Hero Control Strip</b> (Profile, Engine Telemetry, Hotkeys &amp; Dry-Run, Start Delay &amp; CTA), <b>All Steps / Keys / Waits / Mouse</b> filter pills with <code>/</code> quick search &amp; <code>Esc</code> / <code>×</code> clear, disabled-aware batch toolbar, one-line <b>DSL</b> editor, step cards with keyboard shortcuts (<code>Del</code> / <code>Ctrl+D</code> / <code>Space</code> / <code>Alt+Up/Dn</code>), and right-hand <b>Loop / Recorder / Security / Console</b> inspector.</sub>
+  <sub><b>kTap 1.0.0 Studio Mode</b> — Minimalist Obsidian &amp; Mint Emerald workspace featuring the <b>4-Card Hero Control Strip</b> (Profile, Engine Telemetry, Hotkeys &amp; Dry-Run, Start Delay &amp; CTA), <b>All Steps / Keys / Waits / Mouse</b> filter pills with <code>/</code> quick search &amp; <code>Esc</code> / <code>×</code> clear, disabled-aware batch toolbar, one-line <b>DSL</b> editor, step cards with keyboard shortcuts (<code>Enter</code> / <code>Del</code> / <code>Ctrl+D</code> / <code>Space</code> / <code>Alt+Up/Dn</code>), and right-hand <b>Loop / Recorder / Security / Console</b> inspector with <b>Active-Window Target Lock</b> and <b>Preset Quick-Switch Hotkeys</b>.</sub>
 </div>
 
 ---
@@ -34,6 +34,7 @@ Free, Open-Source (`GPL-3.0-or-later`), Cybersecurity-Hardened, Obsidian & Mint 
 ## Key Highlights
 
 - **Dual `Simple` & `Studio` Workspaces** — Switch seamlessly between a focused Key Repeater + Quick Sequence bar and a full timeline studio with 4-card telemetry, step filters, batch actions, and inspector tabs.
+- **Active-Window Target Lock & Preset Quick-Switch Hotkeys** — Scope profiles to a target window title (3-second `Pick` capture, `Lock:` status badge, automatic pause + held-key release on focus loss) and bind global hotkeys to switch presets without opening kTap.
 - **Live Input Recorder (`F7`) & Panic Kill-Switch (`F12`)** — Capture physical keyboard and mouse inputs into editable steps with automatic tap coalescing, self-injection filtering (`0x4B544150`), and `EmergencyInputSanitizer` cleanup so modifiers never stay stuck.
 - **One-Line Sequence DSL** — Author or paste human-readable automation chains like `Press E -> Wait 200ms ±15ms -> Repeat 3 { Click } -> Press 1` directly in the UI or headless CLI.
 - **Cross-Platform Native Engine** — Pure Rust FFI backends for Windows (`SendInput`), macOS (`CoreGraphics`), and Linux Wayland (`/dev/uinput` + `evdev`) / X11 (`libX11` + `libXtst`), compiled with zero Python runtime or WebView bloat.
@@ -91,9 +92,9 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
     <td width="42%" valign="top">
       <h3>Everyday Keyboard Automation</h3>
       <ul>
-        <li><b>Two Synchronized Modes:</b> Switch seamlessly between <b>Simple</b> (Key Repeater &amp; Quick Sequence) and <b>Studio</b> (4-card hero strip + timeline) with live bidirectional profile, timing, and repeat-mode sync.</li>
+        <li><b>Two Synchronized Modes:</b> Switch seamlessly between <b>Simple</b> (Key Repeater &amp; Quick Sequence) and <b>Studio</b> (4-card hero strip + timeline) with live bidirectional profile, timing, and repeat-mode sync, <code>Lock:</code> target-window status badges, and global preset quick-switch hotkeys.</li>
         <li><b>Click-to-Bind Key Capture &amp; Speed Presets:</b> Click <b>Bind Key</b> to capture any physical key or modifier combo (e.g. <code>Ctrl+Shift+F</code> or <code>Cmd+C</code>), pick highlighted speed presets (<code>25ms–500ms</code>), or toggle humanized timing variance (<code>±10%</code>).</li>
-        <li><b>Fast Step Filtering &amp; Shortcuts:</b> Filter by <b>Keys</b>, <b>Waits</b>, or <b>Mouse</b>, press <code>/</code> to search (<code>Esc</code> or <code>×</code> to clear), and edit visible rows safely with <code>Del</code>, <code>Ctrl+D</code> / <code>⌘D</code>, <code>Space</code>, and <code>Alt+Up/Dn</code>.</li>
+        <li><b>Fast Step Filtering &amp; Shortcuts:</b> Filter by <b>Keys</b>, <b>Waits</b>, or <b>Mouse</b>, press <code>/</code> to search (<code>Esc</code> or <code>×</code> to clear), press <code>Enter</code> (or double-click) to edit the selected step, and manage visible rows safely with <code>Del</code>, <code>Ctrl+D</code> / <code>⌘D</code>, <code>Space</code>, and <code>Alt+Up/Dn</code>.</li>
         <li><b>Native Rust Performance:</b> Compiled 100% in native Rust (<code>eframe</code> / <code>egui</code> + <code>glow</code>) with pre-compiled execution plans, cached metrics, zero Python or WebView bloat, and a compact standalone Windows x64 executable with embedded PE resources and native Win32 COM installation.</li>
       </ul>
     </td>
@@ -110,7 +111,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
       <br /><br />
       <p align="left">
         <b>Compact Always-on-Top Mini-HUD</b><br />
-        Click <b>Mini HUD</b> in the top bar to collapse kTap into a slim floating control pill that stays above games or desktop apps on Windows, macOS, and Linux with live cycle telemetry, Start/Stop (<code>F6</code>), Panic (<code>F12</code>), and one-click <b>Expand</b>.
+        Click <b>Mini HUD</b> in the top bar to collapse kTap into a dynamically sized floating control pill above games or desktop apps on Windows, macOS, and Linux — showing live <code>WAITING</code> (target unfocused), <code>RECORDING</code>, and <code>DRY</code> indicators alongside cycle telemetry, Start/Stop (<code>F6</code>), Panic (<code>F12</code>), and one-click <b>Expand</b>.
       </p>
     </td>
     <td width="50%" valign="top" align="center">
@@ -131,7 +132,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
       <img src="docs/screenshots/step_inspector.png" alt="kTap 1.0.0 Modal Action Step Editor" width="94%" />
       <p align="left">
         <b>Precision Step Inspector</b><br />
-        Double-click any step (or click <code>Edit</code>) to configure key presses, waits with jitter, mouse clicks/moves/scrolls, or nested <code>Repeat</code> blocks, with direct <b>Bind Key</b> capture and live screen <b>Pick XY</b> coordinate picking.
+        Double-click any step (or press <code>Enter</code> / click <code>Edit</code>) to configure key presses, waits with jitter, mouse clicks/moves/scrolls, or nested <code>Repeat</code> blocks, with direct <b>Bind Key</b> capture, contextual hold-duration controls, and a 3-second live countdown <b>Pick XY</b> coordinate capture.
       </p>
     </td>
     <td width="50%" valign="top" align="center">
@@ -149,7 +150,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
 <div align="center">
   <img src="docs/screenshots/security_audit.png" alt="kTap 1.0.0 Security Inspector Tab and SHA-256 Digest" width="96%" />
   <br />
-  <sub><b>Live Security Inspector Tab</b> — Displays the active profile's canonical <code>SHA-256</code> integrity digest, complexity budget counters, and real-time <code>KT-SEC-001..005</code> static safety checks.</sub>
+  <sub><b>Live Security Inspector Tab</b> — Displays the active profile's canonical <code>SHA-256</code> integrity digest (with one-click copy), complexity budget counters, and color-coded <code>KT-SEC-001..005</code> static safety checks.</sub>
 </div>
 
 ---
@@ -160,9 +161,9 @@ kTap injects live keyboard and mouse events, polls global hotkeys, and captures 
 
 | Platform | Native Input & Hotkey Engine | Permissions & Notes |
 | :--- | :--- | :--- |
-| **Windows 10 / 11** | `Win32InputBackend` (`src/engine/platform_win32.rs`: `SendInput`, `GetAsyncKeyState`) | Works immediately out of the box with `0x4B544150` (`"KTAP"`) self-filter signature |
-| **macOS (Apple Silicon / Intel)** | `MacOSInputBackend` (`src/engine/platform_macos.rs`: `CGEventPost`, non-variadic scroll, `CGEventSourceKeyState`) | Grant **Accessibility** permission in *System Settings → Privacy & Security → Accessibility* for live injection & global hotkeys; supports `Cmd` / `Option` aliases and `⌘` shortcuts |
-| **Linux (`x86_64` / `arm64`) — Wayland & X11** | `LinuxWaylandUinputBackend` (`src/engine/platform_linux_wayland.rs`: `/dev/uinput` + cached `evdev` polling) + `LinuxX11InputBackend` (`src/engine/platform_linux.rs`: `libX11` + `libXtst`) | Native injection & global hotkeys on Wayland compositors (GNOME, KDE, Sway, Hyprland) via `/dev/uinput` with automatic `XWayland` / `X11` fallback. Run `ktap --wayland-setup` (or click **Copy Setup Cmd** in-app) to grant `/dev/uinput` access without running as root. |
+| **Windows 10 / 11** | `Win32InputBackend` (`src/engine/platform_win32.rs`: `SendInput`, `GetAsyncKeyState`, `GetForegroundWindow`) | Works immediately out of the box with `0x4B544150` (`"KTAP"`) self-filter signature and full Active-Window Target Lock support |
+| **macOS (Apple Silicon / Intel)** | `MacOSInputBackend` (`src/engine/platform_macos.rs`: `CGEventPost`, non-variadic scroll, `CGEventSourceKeyState`, `CGWindowListCopyWindowInfo`) | Grant **Accessibility** permission in *System Settings → Privacy & Security → Accessibility* for live injection & global hotkeys; supports Active-Window Target Lock, `Cmd` / `Option` aliases, and `⌘` shortcuts |
+| **Linux (`x86_64` / `arm64`) — Wayland & X11** | `LinuxWaylandUinputBackend` (`src/engine/platform_linux_wayland.rs`: `/dev/uinput` + cached `evdev` polling) + `LinuxX11InputBackend` (`src/engine/platform_linux.rs`: `libX11` + `libXtst`, `_NET_ACTIVE_WINDOW`) | Native injection & global hotkeys on Wayland compositors (GNOME, KDE, Sway, Hyprland) via `/dev/uinput` with automatic `XWayland` / `X11` fallback. Run `ktap --wayland-setup` (or click **Copy Setup Cmd** in-app) to grant `/dev/uinput` access without running as root. Active-Window Target Lock is supported on X11 (Wayland compositors intentionally isolate foreground window titles). |
 
 ---
 
@@ -194,6 +195,7 @@ kTap injects live keyboard and mouse events, polls global hotkeys, and captures 
 | **Simple Key Repeater + Visual Studio** | ✅ Dual UI Modes | ❌ Record-only blob | ❌ Scripts only | ⚠️ Often split tiers |
 | **One-Line Sequence DSL Bar** | ✅ `Press E -> Wait 200ms -> Click` | ❌ No | ❌ Manual script | ❌ No |
 | **Humanized Random Jitter (`±ms`)** | ✅ Built into Wait steps | ❌ Fixed delays | ⚠️ Manual `Random()` | ❌ Rare |
+| **Active-Window Target Lock & Quick-Switch Hotkeys** | ✅ Auto-pause + focus guard | ❌ No | ⚠️ Manual `#IfWinActive` | ⚠️ Paid tiers |
 | **Auto-Release Stuck Keys on Abort** | ✅ `EmergencyInputSanitizer` | ❌ Leaves Shift/Ctrl stuck | ❌ Manual cleanup | ⚠️ Unreliable |
 | **SHA-256 Signed Profiles + Static Auditor** | ✅ Yes (`KT-SEC-001..005`) | ❌ Unverified binary blobs | ❌ Arbitrary execution | ❌ Closed format |
 | **In-App Verified Updater + Config Sync** | ✅ HTTPS + SHA-256 | ❌ None | ⚠️ External installer | ⚠️ Telemetry-heavy |
@@ -249,9 +251,10 @@ flowchart LR
     UI["kTap Native Rust GUI<br/>(eframe / egui + glow)"] --> DSL["Sequence DSL<br/>(src/models/dsl.rs)"]
     UI --> SEC["Security Layer<br/>(Validator + SHA-256 + Auditor)"]
     UI --> UPD["Auto-Updater + Config<br/>(src/updater.rs + src/config.rs)"]
-    UI --> EXEC["MacroExecutor<br/>(src/engine/executor.rs)"]
+    UI --> EXEC["MacroExecutor<br/>(Engine + Target-Window Guard)"]
     UI --> REC["MacroRecorder<br/>(src/engine/recorder.rs)"]
-    HK["GlobalHotkeyManager<br/>(F6 Run / F7 Rec / F12 Panic)"] --> EXEC
+    HK["GlobalHotkeyManager<br/>(Run / Rec / Panic / Presets)"] --> EXEC
+    HK --> UI
     HK --> REC
     EXEC --> SAN["EmergencyInputSanitizer<br/>(Auto-Release Ledger)"]
     SAN --> PLAT["Cross-Platform Backend Router<br/>(src/engine/platform.rs)"]
@@ -270,12 +273,12 @@ kTap/
 ├── src/
 │   ├── engine/
 │   │   ├── backend.rs            # InputBackend Trait, Marker & DryRunBackend Simulator
-│   │   ├── executor.rs           # Pre-Compiled MacroExecutor, Sanitizer & Telemetry
+│   │   ├── executor.rs           # Pre-Compiled MacroExecutor, Target-Window Focus Guard & Sanitizer
 │   │   ├── hotkeys.rs            # Adaptive Cross-Platform Global Hotkey Polling Thread
 │   │   ├── platform.rs           # Platform Backend Router (Win32 / macOS / Wayland / X11)
-│   │   ├── platform_win32.rs     # Native 64-bit Win32 SendInput & GetAsyncKeyState
-│   │   ├── platform_macos.rs     # Native macOS CoreGraphics CGEvent & AX Trust Check
-│   │   ├── platform_linux.rs     # Native Linux libX11 + libXtst Input & Query Backend
+│   │   ├── platform_win32.rs     # Native Win32 SendInput, GetAsyncKeyState & GetForegroundWindow
+│   │   ├── platform_macos.rs     # Native macOS CoreGraphics CGEvent, AX Trust & CGWindowListCopyWindowInfo
+│   │   ├── platform_linux.rs     # Native Linux libX11 + libXtst Input, Query & _NET_ACTIVE_WINDOW Backend
 │   │   ├── platform_linux_wayland.rs # Native Linux Wayland /dev/uinput & cached evdev Backend
 │   │   └── recorder.rs           # Live Input Recorder with Tap Coalescing & Combo Filter
 │   ├── models/
@@ -290,11 +293,11 @@ kTap/
 │   ├── ui/
 │   │   ├── app.rs                # Dual Simple/Studio Obsidian Desktop GUI & 4-Card Hero
 │   │   ├── installer_window.rs   # Cross-Platform Setup & Uninstaller Wizard with Browse...
-│   │   ├── mini_hud.rs           # Always-on-Top Floating Compact Control Pill
-│   │   ├── step_dialog.rs        # Modal Step Inspector with Bind Key & Pick XY Capture
+│   │   ├── mini_hud.rs           # Always-on-Top Floating Pill (WAITING / RECORDING / DRY states)
+│   │   ├── step_dialog.rs        # Modal Step Inspector with Bind Key & 3s Pick XY Capture
 │   │   ├── theme.rs              # Obsidian/Emerald Palette & Native Window Styling
 │   │   └── update_dialog.rs      # SHA-256 Verified GitHub Releases Update Sheet
-│   ├── config.rs                 # Crash-Safe Config, Legacy Migration & Active Profile Backup
+│   ├── config.rs                 # Crash-Safe Config, Preset Quick-Switch Hotkeys & Legacy Migration
 │   ├── installer.rs              # Per-User Installer, Desktop Launchers & Registry Manager
 │   ├── lib.rs                    # Library Crate Root & Version Metadata
 │   ├── main.rs                   # Setup Wizard, CLI & Desktop GUI Entry Point
