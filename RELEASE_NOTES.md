@@ -1,24 +1,23 @@
-# kTap 1.0.0
+# kTap 1.1.0
 
-**kTap `1.0.0`** is the initial release of **kTap** — a minimalist, pure native Rust keyboard & macro sequence studio and live input recorder built with `eframe/egui` for Windows, macOS, and Linux.
+**kTap `1.1.0`** adds **Active-Window Target Lock**, **Per-Profile Global Quick-Switch Hotkeys**, live **3-second `Pick XY`** coordinate capture, trailing relative move DSL syntax, Mini-HUD status badges, and cross-platform reliability & UI polish across Windows, macOS, and Linux.
 
-## Highlights
+## What's New
 
-### Native Cross-Platform Input & Hotkey Engines
-- **Windows 10/11 (`Win32InputBackend`)**: Direct 64-bit `SendInput` & `GetAsyncKeyState` with `0x4B544150` (`"KTAP"`) synthetic event self-filtering.
-- **macOS (`MacOSInputBackend`)**: Native `CoreGraphics` (`CGEventPost`, smooth scroll, `CGEventSourceKeyState`, `Cmd` / `Option` aliases, and Accessibility trust detection).
-- **Linux Wayland & X11 (`LinuxWaylandUinputBackend` + `LinuxX11InputBackend`)**: Native `/dev/uinput` virtual input + 5-second TTL cached `evdev` global hotkey polling on Wayland compositors, automatic `XWayland` / `X11` fallback, and one-line `ktap --wayland-setup` udev setup.
+### New Features
+- **Active-Window Target Lock**: Scope any macro profile to a target application window title substring using native foreground window detection (**Windows** `GetForegroundWindow`, **macOS** `CGWindowListCopyWindowInfo`, **Linux X11** `_NET_ACTIVE_WINDOW` / `_NET_WM_NAME`). Includes a 3-second `Pick` window capture button (with self-capture guard), `Lock:` status badges in Studio & Simple mode, Mini-HUD `WAITING` indicator, and automatic `PausedTarget` pause + `EmergencyInputSanitizer` held-key/button release on focus loss while honoring Stop, Panic (`F12`), and `Duration` deadlines.
+- **Per-Profile Global Quick-Switch Hotkeys**: Bind global hotkeys to switch saved presets from anywhere (`AppConfig::preset_hotkeys`) via Studio's **Loop** inspector, with key-combo normalization, duplicate/control-hotkey collision filtering, and global hotkey suppression during modal dialogs and key capture.
+- **3-Second Live `Pick XY` Coordinate Capture**: Countdown coordinate picker inside the Step Inspector displays live cursor coordinates and supports clean `Escape` cancellation without closing the dialog.
+- **Trailing Relative Move DSL**: Sequence DSL now accepts `Move (+120, -40) rel` alongside `Move rel (dx, dy)`.
 
-### Dual Simple & Studio Workspaces
-- **Simple Mode**: Fast Key Repeater with click-to-bind capture, highlighted speed presets (`25ms–500ms`), humanized `±10%` variance, and Quick Sequence DSL bar.
-- **Studio Mode**: 4-card hero control strip (`Profile`, `Engine`, `Hotkeys`, `Delay & Start CTA`), filter pills (`All Steps`, `Keys`, `Waits`, `Mouse`) with `/` search & `Esc`/`×` clear, disabled-aware batch toolbar (`Undo`, `Redo`, `2×`, `0.5×`, `All On`, `All Off`, `Flip`), modal Step Inspector, and right-hand `Loop / Recorder / Security / Console` inspector.
-- **Floating Always-on-Top Mini-HUD**: Compact control pill with live cycle counter, Start/Stop (`F6`), Panic (`F12`), and one-click Expand.
+### UI Polish & Bug Fixes
+- **Accurate `Duration` Clamping**: `RepeatMode::Duration` now clamps active waits cleanly at the deadline so timed macros exit on schedule.
+- **Enhanced Always-on-Top Mini-HUD**: Dynamically sizes to fit live `WAITING`, `RECORDING`, and `DRY` status badges alongside cycle telemetry, with a 400ms auto-dismiss race guard.
+- **Studio & Dialog Workflow Improvements**: Press `Enter` to edit the selected step; contextual Hold Duration controls; auto-height modals; `nearest_existing_dir` fallback for Setup Installer **Browse...**; one-click `SHA-256` digest copy and color-coded `KT-SEC-001..005` cards in the Security Inspector; Console copy button; and explicit error handling when spawning background threads.
+- **Cross-Platform CI & Tooling Fixes**: Switched macOS/Linux X11 active-window atom/key lookups to `c"..."` literals for zero Clippy warnings across Windows, macOS, and Linux.
 
-### Performance, Safety & Security
-- **Pre-Compiled Execution Plans (`compile_actions`)**: Resolves key combos once per macro run before entering the repeat loop, paired with O(1) cached UI metrics in a compact standalone native executable.
-- **Native Windows COM & Rust Update Architecture**: Uses direct Win32 COM (`IShellLinkW`), UAC/DPI manifest, embedded PE icons, `EnumWindows` + `WM_SETICON` window branding, `rustls` + native-certs HTTPS TLS, and pure Rust staged hot-swap updates without PowerShell scripts.
-- **Cryptographic Profiles & Static Auditor**: Signed `.ktap.json` (`ktap-v1`, with legacy `.kfmacro.json` compatibility) verified with constant-time `SHA-256` (`subtle::ConstantTimeEq`), anti-DoS complexity limits, `KT-SEC-001..005` static security checks, and `EmergencyInputSanitizer` stuck-key release on panic abort.
-- **Per-User Setup Installer & SHA-256 Auto-Updater**: Zero-elevation install with native folder picker, config-preserving Uninstaller, automatic legacy KeyForge config migration, and HTTPS + SHA-256 verified staged hot-swap updates.
+### Security & Compatibility
+- `target_window` is strictly validated (`<= 120` characters, zero control characters) and omitted from canonical JSON payloads when unset, keeping legacy `ktap-v1` and `kfmacro-v1` `SHA-256` integrity digests byte-identical.
 
 ## Downloads & Integrity Verification
 

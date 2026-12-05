@@ -24,9 +24,9 @@ Free, Open-Source (`GPL-3.0-or-later`), Cybersecurity-Hardened, Obsidian & Mint 
 ## Studio Workspace at a Glance
 
 <div align="center">
-  <img src="docs/screenshots/studio_mode.png" alt="kTap 1.0.0 Studio Mode Desktop Interface" width="100%" />
+  <img src="docs/screenshots/studio_mode.png" alt="kTap Studio Mode Desktop Interface" width="100%" />
   <br />
-  <sub><b>kTap 1.0.0 Studio Mode</b> — Minimalist Obsidian &amp; Mint Emerald workspace featuring the <b>4-Card Hero Control Strip</b> (Profile, Engine Telemetry, Hotkeys &amp; Dry-Run, Start Delay &amp; CTA), <b>All Steps / Keys / Waits / Mouse</b> filter pills with <code>/</code> quick search &amp; <code>Esc</code> / <code>×</code> clear, disabled-aware batch toolbar, one-line <b>DSL</b> editor, step cards with keyboard shortcuts (<code>Enter</code> / <code>Del</code> / <code>Ctrl+D</code> / <code>Space</code> / <code>Alt+Up/Dn</code>), and right-hand <b>Loop / Recorder / Security / Console</b> inspector with <b>Active-Window Target Lock</b> and <b>Preset Quick-Switch Hotkeys</b>.</sub>
+  <sub><b>kTap Studio Mode</b> — Minimalist Obsidian &amp; Mint Emerald workspace featuring the <b>4-Card Hero Control Strip</b> (Profile, Engine Telemetry, Hotkeys &amp; Dry-Run, Start Delay &amp; CTA), <b>All Steps / Keys / Waits / Mouse</b> filter pills with <code>/</code> quick search &amp; <code>Esc</code> / <code>×</code> clear, disabled-aware batch toolbar, one-line <b>DSL</b> editor, step cards with keyboard shortcuts (<code>Enter</code> / <code>Del</code> / <code>Ctrl+D</code> / <code>Space</code> / <code>Alt+Up/Dn</code>), and right-hand <b>Loop / Recorder / Security / Console</b> inspector with <b>Active-Window Target Lock</b> and <b>Preset Quick-Switch Hotkeys</b>.</sub>
 </div>
 
 ---
@@ -87,7 +87,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
 <table>
   <tr>
     <td width="58%" valign="top">
-      <img src="docs/screenshots/simple_mode.png" alt="kTap 1.0.0 Simple Mode Key Repeater and Control Center" width="100%" />
+      <img src="docs/screenshots/simple_mode.png" alt="kTap Simple Mode Key Repeater and Control Center" width="100%" />
     </td>
     <td width="42%" valign="top">
       <h3>Everyday Keyboard Automation</h3>
@@ -107,7 +107,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
   <tr>
     <td width="50%" valign="top" align="center">
       <br /><br />
-      <img src="docs/screenshots/mini_hud.png" alt="kTap 1.0.0 Always-on-Top Compact Floating Mini-HUD Pill" width="90%" />
+      <img src="docs/screenshots/mini_hud.png" alt="kTap Always-on-Top Compact Floating Mini-HUD Pill" width="90%" />
       <br /><br />
       <p align="left">
         <b>Compact Always-on-Top Mini-HUD</b><br />
@@ -115,7 +115,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
       </p>
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/setup_installer.png" alt="kTap 1.0.0 Setup Installer Wizard" width="90%" />
+      <img src="docs/screenshots/setup_installer.png" alt="kTap Setup Installer Wizard" width="90%" />
       <p align="left">
         <b>Cross-Platform Setup Installer &amp; Uninstaller</b><br />
         Install per-user without admin elevation (<code>%LOCALAPPDATA%\Programs\kTap</code> on Windows, <code>~/Applications/kTap</code> on macOS, <code>~/.local/share/kTap</code> on Linux) with a native <b>Browse...</b> folder picker, Desktop/Start Menu shortcuts or <code>.desktop</code> launchers, and a config-preserving Uninstaller.
@@ -129,14 +129,14 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
 <table>
   <tr>
     <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/step_inspector.png" alt="kTap 1.0.0 Modal Action Step Editor" width="94%" />
+      <img src="docs/screenshots/step_inspector.png" alt="kTap Modal Action Step Editor" width="94%" />
       <p align="left">
         <b>Precision Step Inspector</b><br />
         Double-click any step (or press <code>Enter</code> / click <code>Edit</code>) to configure key presses, waits with jitter, mouse clicks/moves/scrolls, or nested <code>Repeat</code> blocks, with direct <b>Bind Key</b> capture, contextual hold-duration controls, and a 3-second live countdown <b>Pick XY</b> coordinate capture.
       </p>
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/screenshots/updater_modal.png" alt="kTap 1.0.0 SHA-256 Verified Software Update Sheet" width="94%" />
+      <img src="docs/screenshots/updater_modal.png" alt="kTap SHA-256 Verified Software Update Sheet" width="94%" />
       <p align="left">
         <b>Startup Check &amp; SHA-256 Auto-Updater</b><br />
         Checks GitHub Releases over HTTPS on launch, displays release notes and SHA-256 status, verifies downloads against <code>SHA256SUMS.txt</code> with constant-time <code>subtle::ConstantTimeEq</code>, and applies non-destructive staged upgrades while preserving every config and macro.
@@ -148,7 +148,7 @@ kTap adapts cleanly from everyday key repeating to full multi-step macro enginee
 ### Built-In Static Security Audit & Integrity Verification
 
 <div align="center">
-  <img src="docs/screenshots/security_audit.png" alt="kTap 1.0.0 Security Inspector Tab and SHA-256 Digest" width="96%" />
+  <img src="docs/screenshots/security_audit.png" alt="kTap Security Inspector Tab and SHA-256 Digest" width="96%" />
   <br />
   <sub><b>Live Security Inspector Tab</b> — Displays the active profile's canonical <code>SHA-256</code> integrity digest (with one-click copy), complexity budget counters, and color-coded <code>KT-SEC-001..005</code> static safety checks.</sub>
 </div>
@@ -268,7 +268,7 @@ flowchart LR
 kTap/
 ├── .github/workflows/ci.yml      # Multi-OS Rust fmt, clippy, test & Release Pipeline
 ├── assets/                       # Embedded Icons & Windows UAC/DPI Manifest (icon.png, icon.ico, ktap.manifest)
-├── docs/screenshots/             # kTap 1.0.0 Desktop Interface & Dialog Screenshots
+├── docs/screenshots/             # kTap Desktop Interface & Dialog Screenshots
 ├── examples/capture_screenshots.rs # Feature-gated screenshot generator (--features screenshots)
 ├── src/
 │   ├── engine/

@@ -46,10 +46,10 @@ use tempfile::TempDir;
 
 #[test]
 fn test_version_and_keymap_resolution() {
-    assert_eq!(VERSION, "1.0.0");
+    assert_eq!(VERSION, "1.1.0");
     assert_eq!(CODENAME, "");
-    assert_eq!(full_version_label(), "1.0.0");
-    assert_eq!(codename_for_version("v1.0.0"), None);
+    assert_eq!(full_version_label(), "1.1.0");
+    assert_eq!(codename_for_version("v1.1.0"), None);
     assert_eq!(codename_for_version("9.9.9"), None);
     for &(ver, name) in RELEASE_CODENAMES {
         assert_eq!(codename_for_version(ver), Some(name));
@@ -734,7 +734,7 @@ fn test_windows_native_com_shortcut_creation() {
 #[test]
 #[ignore = "Requires live internet access to api.github.com"]
 fn verify_live_tls_release_check() {
-    match ktap::updater::fetch_latest_release(Some("1.0.0"), None, 15.0) {
+    match ktap::updater::fetch_latest_release(Some(VERSION), None, 15.0) {
         Ok(rel) => {
             println!("LIVE_TLS_OK version={} name={}", rel.version, rel.name);
         }
