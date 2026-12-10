@@ -537,10 +537,12 @@ impl KTapApp {
             self.executor.stop(Duration::from_secs(2));
             self.hotkey_manager.set_active_mode(false);
         }
+        self.countdown_deadline = None;
         self.filter_query.clear();
         self.step_filter = StepFilter::All;
         self.record_undo();
         self.profile = preset;
+        self.selected_step_index = (!self.profile.actions.is_empty()).then_some(0);
         self.sync_profile_settings_to_ui();
         self.rebind_hotkeys();
         self.on_sequence_mutated(true);
@@ -697,6 +699,13 @@ impl KTapApp {
     }
 
     fn on_sequence_mutated(&mut self, sync_simple: bool) {
+        if self.profile.actions.is_empty() {
+            self.selected_step_index = None;
+        } else if let Some(idx) = self.selected_step_index {
+            if idx >= self.profile.actions.len() {
+                self.selected_step_index = Some(self.profile.actions.len() - 1);
+            }
+        }
         self.refresh_cached_metrics();
         self.dsl_input = format_actions_to_dsl(&self.profile.actions);
         self.run_security_audit();
@@ -840,11 +849,11 @@ impl KTapApp {
             );
             return;
         }
-        if self.ui_mode == UiMode::Simple
-            && self.simple_task == SimpleTask::Spammer
-            && !self.apply_simple_spammer_to_profile(false)
-        {
-            return;
+        if self.ui_mode == UiMode::Simple && self.simple_task == SimpleTask::Spammer {
+            if !self.apply_simple_spammer_to_profile(false) {
+                return;
+            }
+            self.ss_slider_dirty_at = None;
         }
         if !self.profile.actions.iter().any(|a| a.enabled) {
             self.show_toast(
@@ -981,13 +990,16 @@ impl KTapApp {
         {
             if self.executor.is_running() {
                 self.executor.stop(Duration::from_secs(2));
+                self.hotkey_manager.set_active_mode(false);
             }
+            self.countdown_deadline = None;
             match load_profile_secure(&path, false) {
                 Ok((loaded, sig_ok)) => {
                     self.filter_query.clear();
                     self.step_filter = StepFilter::All;
                     self.record_undo();
                     self.profile = loaded;
+                    self.selected_step_index = (!self.profile.actions.is_empty()).then_some(0);
                     self.app_config.last_profile_path = Some(path.to_string_lossy().to_string());
                     self.sync_profile_settings_to_ui();
                     self.rebind_hotkeys();
@@ -1042,7 +1054,9 @@ impl KTapApp {
     fn new_profile(&mut self) {
         if self.executor.is_running() {
             self.executor.stop(Duration::from_secs(2));
+            self.hotkey_manager.set_active_mode(false);
         }
+        self.countdown_deadline = None;
         self.filter_query.clear();
         self.step_filter = StepFilter::All;
         self.record_undo();
@@ -1754,18 +1768,31 @@ impl KTapApp {
                             .color(TEXT_SECONDARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let dup = if cfg!(target_os = "macos") {
-                            "\u{2318}D Dup"
-                        } else {
-                            "Ctrl+D Dup"
+                        let tip = match self.ui_mode {
+                            UiMode::Simple => {
+                                let cmd = if cfg!(target_os = "macos") {
+                                    "\u{2318}"
+                                } else {
+                                    "Ctrl+"
+                                };
+                                format!(
+                                    "Start: {} \u{00B7} Panic: {} \u{00B7} {cmd}S Save \u{00B7} {cmd}O Open \u{00B7} Switch to Studio for timeline",
+                                    self.profile.start_stop_hotkey,
+                                    self.profile.panic_hotkey
+                                )
+                            }
+                            UiMode::Studio => {
+                                let dup = if cfg!(target_os = "macos") {
+                                    "\u{2318}D Dup"
+                                } else {
+                                    "Ctrl+D Dup"
+                                };
+                                format!(
+                                    "/ Filter \u{00B7} Del Delete \u{00B7} {dup} \u{00B7} Space Toggle \u{00B7} Alt+Up/Dn Move \u{00B7} Enter / Dbl-Click Edit"
+                                )
+                            }
                         };
-                        ui.label(
-                            RichText::new(format!(
-                                "/ Filter \u{00B7} Del Delete \u{00B7} {dup} \u{00B7} Space Toggle \u{00B7} Alt+Up/Dn Move \u{00B7} Enter / Dbl-Click Edit"
-                            ))
-                            .size(11.0)
-                            .color(TEXT_MUTED),
-                        );
+                        ui.label(RichText::new(tip).size(11.0).color(TEXT_MUTED));
                     });
                 });
             });
@@ -1877,12 +1904,18 @@ impl KTapApp {
                 .rounding(Rounding::same(10.0))
                 .inner_margin(egui::Margin::symmetric(14.0, 6.0))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(toast.0).size(11.5).strong().color(fg));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ghost_button(ui, "\u{00D7}", TEXT_SECONDARY).clicked() {
-                                self.toast = None;
-                            }
+                    ui.set_width(ui.available_width());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ghost_button(ui, "\u{00D7}", TEXT_SECONDARY).clicked() {
+                            self.toast = None;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(toast.0).size(11.5).strong().color(fg),
+                                )
+                                .wrap(),
+                            );
                         });
                     });
                 });
@@ -1907,7 +1940,9 @@ impl KTapApp {
                 Vec2::new(left_w, avail_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
+                    ui.set_width(left_w);
                     panel_frame().show(ui, |ui| {
+                        ui.set_width((left_w - 24.0).max(296.0));
                         ui.set_min_height((avail_h - 24.0).max(200.0));
                         micro_heading(ui, "ACTION MODE");
                         ui.label(
@@ -1968,13 +2003,15 @@ impl KTapApp {
 
                         if self.simple_task == SimpleTask::Spammer {
                             card_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 micro_heading(ui, "KEY OR SHORTCUT TO REPEAT");
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
+                                    let key_w = (ui.available_width() - 210.0).max(110.0);
                                     let key_enter = ui
                                         .add(
                                             egui::TextEdit::singleline(&mut self.ss_key)
-                                                .desired_width(130.0),
+                                                .desired_width(key_w),
                                         )
                                         .lost_focus()
                                         && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -2036,6 +2073,7 @@ impl KTapApp {
                             ui.add_space(10.0);
 
                             card_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     micro_heading(ui, "REPEAT INTERVAL");
                                     ui.with_layout(
@@ -2056,6 +2094,8 @@ impl KTapApp {
                                     );
                                 });
                                 ui.add_space(6.0);
+                                ui.spacing_mut().slider_width =
+                                    (ui.available_width() - 4.0).max(160.0);
                                 let mut slider_val = self.ss_interval_ms as f64;
                                 if ui
                                     .add(
@@ -2111,8 +2151,61 @@ impl KTapApp {
                                     self.save_persistent_state();
                                 }
                             });
+
+                            ui.add_space(10.0);
+
+                            card_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    micro_heading(ui, "ACTIVE SEQUENCE PREVIEW");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ghost_button(
+                                                ui,
+                                                "Open in Studio ->",
+                                                ACCENT_PRIMARY,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.apply_simple_spammer_to_profile(false);
+                                                self.ui_mode = UiMode::Studio;
+                                                self.save_persistent_state();
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                let key_disp = if self.ss_key.trim().is_empty() {
+                                    "E"
+                                } else {
+                                    self.ss_key.trim()
+                                };
+                                let interval = self.ss_interval_ms.clamp(25, 2000);
+                                let hold_ms = 25.min(interval - 5);
+                                let wait_ms = (interval - hold_ms).max(5);
+                                let jitter_str = if self.ss_jitter_enabled {
+                                    let j =
+                                        ((interval as f64 * 0.1).round() as i64).clamp(1, 15);
+                                    format!(" (\u{00B1}{j}ms)")
+                                } else {
+                                    String::new()
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "Press [{key_disp}] ({hold_ms}ms hold) -> Wait {wait_ms}ms{jitter_str}"
+                                        ))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                    )
+                                    .wrap(),
+                                );
+                            });
                         } else {
                             card_frame().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
                                 micro_heading(ui, "ACTIVE MACRO SEQUENCE");
                                 ui.label(
                                     RichText::new(format!(
@@ -2166,7 +2259,7 @@ impl KTapApp {
                                         |ui| {
                                             if styled_button(
                                                 ui,
-                                                "Edit Steps in Studio \u{2192}",
+                                                "Edit Steps in Studio ->",
                                                 BTN_NEUTRAL,
                                                 TEXT_PRIMARY,
                                                 BORDER_CONTROL,
@@ -2201,7 +2294,9 @@ impl KTapApp {
                 Vec2::new(right_w, avail_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
+                    ui.set_width(right_w);
                     panel_frame().show(ui, |ui| {
+                        ui.set_width((right_w - 24.0).max(276.0));
                         ui.set_min_height((avail_h - 24.0).max(200.0));
                         micro_heading(ui, "CONTROL CENTER");
                         ui.label(
@@ -2214,6 +2309,7 @@ impl KTapApp {
 
                         let (st_text, st_color) = self.effective_status_badge(telem);
                         card_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.label(RichText::new(st_text).size(20.0).strong().color(st_color));
                             ui.label(
                                 RichText::new(format!(
@@ -2253,6 +2349,7 @@ impl KTapApp {
 
                         ui.add_space(8.0);
                         card_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             micro_heading(ui, "REPEAT MODE");
                             ui.add_space(4.0);
                             egui::Frame::none()
@@ -2641,11 +2738,15 @@ impl KTapApp {
                         if let Some(p) = chosen_preset {
                             if self.executor.is_running() {
                                 self.executor.stop(Duration::from_secs(2));
+                                self.hotkey_manager.set_active_mode(false);
                             }
+                            self.countdown_deadline = None;
                             self.filter_query.clear();
                             self.step_filter = StepFilter::All;
                             self.record_undo();
                             self.profile = p;
+                            self.selected_step_index =
+                                (!self.profile.actions.is_empty()).then_some(0);
                             self.sync_profile_settings_to_ui();
                             self.rebind_hotkeys();
                             self.on_sequence_mutated(true);
@@ -2799,7 +2900,8 @@ impl KTapApp {
                                 }
                             }
                         };
-                        ui.add(egui::ProgressBar::new(ratio).desired_height(3.0).fill(
+                        ui.add_space(4.0);
+                        ui.add(egui::ProgressBar::new(ratio).desired_height(4.0).fill(
                             if ratio > 0.0 {
                                 ACCENT_PRIMARY
                             } else {
@@ -2838,17 +2940,26 @@ impl KTapApp {
                             );
                         });
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(format!(
-                                "Run: {} \u{2022} Rec: {} \u{2022} Panic: {}",
-                                self.profile.start_stop_hotkey,
-                                self.profile.record_hotkey,
-                                self.profile.panic_hotkey
-                            ))
-                            .size(11.5)
-                            .strong()
-                            .color(TEXT_PRIMARY),
-                        );
+                        ui.horizontal(|ui| {
+                            for pill in [
+                                format!("Run: {}", self.profile.start_stop_hotkey),
+                                format!("Rec: {}", self.profile.record_hotkey),
+                                format!("Panic: {}", self.profile.panic_hotkey),
+                            ] {
+                                egui::Frame::none()
+                                    .fill(BG_ELEVATED)
+                                    .rounding(Rounding::same(5.0))
+                                    .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(pill)
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(TEXT_PRIMARY),
+                                        );
+                                    });
+                            }
+                        });
                         ui.add_space(6.0);
                         if ui
                             .checkbox(&mut self.dry_run, "Dry-Run Simulation")
@@ -3113,6 +3224,11 @@ impl KTapApp {
                 {
                     self.record_undo();
                     self.profile.actions.reverse();
+                    if let Some(idx) = self.selected_step_index {
+                        if idx < self.profile.actions.len() {
+                            self.selected_step_index = Some(self.profile.actions.len() - 1 - idx);
+                        }
+                    }
                     self.on_sequence_mutated(true);
                     self.log_event("Reversed step sequence order.");
                 }
@@ -3355,7 +3471,10 @@ impl KTapApp {
 
                                         let resp = egui::Frame::none()
                                             .fill(row_bg)
-                                            .stroke(Stroke::new(1.0_f32, border))
+                                            .stroke(Stroke::new(
+                                                if is_active { 1.5_f32 } else { 1.0_f32 },
+                                                border,
+                                            ))
                                             .rounding(Rounding::same(10.0))
                                             .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                             .show(ui, |ui| {
@@ -3433,7 +3552,7 @@ impl KTapApp {
                                                             if ghost_button(
                                                                 ui,
                                                                 "\u{00D7}",
-                                                                TEXT_MUTED,
+                                                                Color32::from_rgb(0xB8, 0x5A, 0x62),
                                                             )
                                                             .on_hover_text("Delete step (Del)")
                                                             .clicked()
@@ -3649,7 +3768,9 @@ impl KTapApp {
                             if clear_clicked && !self.profile.actions.is_empty() {
                                 if self.executor.is_running() {
                                     self.executor.stop(Duration::from_secs(2));
+                                    self.hotkey_manager.set_active_mode(false);
                                 }
+                                self.countdown_deadline = None;
                                 self.record_undo();
                                 self.profile.actions.clear();
                                 self.selected_step_index = None;
@@ -3729,6 +3850,7 @@ impl KTapApp {
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
                                         card_frame().show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
                                             micro_heading(ui, "REPEAT MODE & TIMING");
                                             ui.add_space(4.0);
                                             egui::Frame::none()
@@ -4015,9 +4137,15 @@ impl KTapApp {
                                                     .rounding(Rounding::same(7.0)),
                                                 )
                                                 .clicked()
+                                                && self.sync_ui_settings_to_profile()
                                             {
-                                                self.sync_ui_settings_to_profile();
                                                 self.save_persistent_state();
+                                                self.log_event("Applied loop & hotkey settings.");
+                                                self.show_toast(
+                                                    "Loop & hotkey settings applied.",
+                                                    ToastLevel::Success,
+                                                    3,
+                                                );
                                             }
 
                                             ui.add_space(10.0);
@@ -4134,6 +4262,7 @@ impl KTapApp {
                             }
                             InspectorTab::Recorder => {
                                 card_frame().show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
                                     micro_heading(ui, "LIVE INPUT RECORDER");
                                     ui.add_space(6.0);
                                     let is_rec = self.recorder.is_recording();
@@ -4205,12 +4334,13 @@ impl KTapApp {
                             }
                             InspectorTab::Security => {
                                 card_frame().show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
                                     micro_heading(ui, "CRYPTOGRAPHIC INTEGRITY & AUDIT");
                                     ui.add_space(4.0);
                                     let sha_short = if self.cached_sha256.len() >= 32 {
                                         format!(
                                             "{}...{}",
-                                            &self.cached_sha256[..20],
+                                            &self.cached_sha256[..14],
                                             &self.cached_sha256[self.cached_sha256.len() - 8..]
                                         )
                                     } else {
@@ -4261,6 +4391,7 @@ impl KTapApp {
                                         .rounding(Rounding::same(8.0))
                                         .inner_margin(egui::Margin::same(8.0))
                                         .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
                                             egui::ScrollArea::vertical()
                                                 .max_height((avail_h - 190.0).max(120.0))
                                                 .show(ui, |ui| {
@@ -4423,20 +4554,29 @@ impl KTapApp {
                                     .rounding(Rounding::same(8.0))
                                     .inner_margin(egui::Margin::same(8.0))
                                     .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
                                         egui::ScrollArea::vertical()
                                             .stick_to_bottom(true)
                                             .max_height((avail_h - 120.0).max(140.0))
                                             .show(ui, |ui| {
-                                                let log_text = self.console_lines.join("\n");
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(log_text)
-                                                            .monospace()
-                                                            .size(10.5)
-                                                            .color(TEXT_SECONDARY),
-                                                    )
-                                                    .wrap(),
-                                                );
+                                                if self.console_lines.is_empty() {
+                                                    ui.label(
+                                                        RichText::new("No events logged yet.")
+                                                            .size(11.0)
+                                                            .color(TEXT_MUTED),
+                                                    );
+                                                } else {
+                                                    let log_text = self.console_lines.join("\n");
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(log_text)
+                                                                .monospace()
+                                                                .size(10.5)
+                                                                .color(TEXT_SECONDARY),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                }
                                             });
                                     });
                             }
@@ -4813,7 +4953,7 @@ impl KTapApp {
                     }
                     Scene::MiniHud => {
                         ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
-                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(432.0, 70.0)));
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(440.0, 70.0)));
                     }
                 }
                 self.wait_frames = 0;

@@ -30,7 +30,8 @@ pub fn show_mini_hud(
     let mut result = MiniHudAction::None;
 
     let extra_chars = (start_hk.len() + panic_hk.len()).saturating_sub(6);
-    let hud_w = (432.0 + extra_chars as f32 * 7.5).clamp(432.0, 560.0);
+    let dry_extra = if dry_run { 28.0 } else { 0.0 };
+    let hud_w = (440.0 + extra_chars as f32 * 7.5 + dry_extra).clamp(440.0, 580.0);
     let vp_id = ViewportId::from_hash_of("ktap_mini_hud");
     let builder = ViewportBuilder::default()
         .with_title("kTap HUD")
@@ -92,6 +93,19 @@ pub fn draw_mini_hud_contents(
         format!("{} cycles", telem.cycles_completed)
     };
 
+    let card_border = if is_running
+        || telem.state == ExecutorState::PausedTarget
+        || is_recording
+        || countdown_rem_s.is_some()
+        || matches!(
+            telem.state,
+            ExecutorState::PanicAborted | ExecutorState::Error
+        ) {
+        Color32::from_rgba_unmultiplied(state_color.r(), state_color.g(), state_color.b(), 140)
+    } else {
+        BORDER_SUBTLE
+    };
+
     egui::CentralPanel::default()
         .frame(
             egui::Frame::none()
@@ -101,11 +115,15 @@ pub fn draw_mini_hud_contents(
         .show(hud_ctx, |ui| {
             egui::Frame::none()
                 .fill(BG_CARD)
-                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .stroke(Stroke::new(1.0_f32, card_border))
                 .rounding(Rounding::same(10.0))
                 .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
+                        let (stripe_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(3.0, 32.0), egui::Sense::hover());
+                        ui.painter()
+                            .rect_filled(stripe_rect, Rounding::same(2.0), state_color);
                         ui.vertical(|ui| {
                             ui.label(
                                 RichText::new(state_text)

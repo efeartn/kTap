@@ -143,7 +143,7 @@ pub fn apply_theme(ctx: &Context) {
 
     visuals.widgets.hovered.bg_fill = BTN_NEUTRAL_HOVER;
     visuals.widgets.hovered.weak_bg_fill = BTN_NEUTRAL_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BORDER_CONTROL);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x32, 0x41, 0x56));
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.hovered.rounding = Rounding::same(7.0);
 
@@ -158,16 +158,19 @@ pub fn apply_theme(ctx: &Context) {
     visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
     visuals.widgets.open.rounding = Rounding::same(7.0);
 
+    visuals.slider_trailing_fill = true;
+
     style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
     style.spacing.button_padding = Vec2::new(10.0, 5.0);
     style.spacing.scroll.bar_width = 7.0;
+    style.spacing.slider_rail_height = 6.0;
     ctx.set_style(style);
 }
 
 pub fn load_window_icon_data() -> Option<Arc<egui::IconData>> {
     let img = image::load_from_memory(EMBEDDED_ICON_PNG).ok()?;
-    let resized = img.resize(64, 64, image::imageops::FilterType::Lanczos3);
+    let resized = img.resize(128, 128, image::imageops::FilterType::Lanczos3);
     let rgba = resized.to_rgba8();
     let (w, h) = rgba.dimensions();
     Some(Arc::new(egui::IconData {
@@ -179,7 +182,7 @@ pub fn load_window_icon_data() -> Option<Arc<egui::IconData>> {
 
 pub fn load_brand_texture(ctx: &Context) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(EMBEDDED_ICON_PNG).ok()?;
-    let resized = img.resize(64, 64, image::imageops::FilterType::Lanczos3);
+    let resized = img.resize(128, 128, image::imageops::FilterType::Lanczos3);
     let rgba = resized.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     let color_image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
@@ -205,19 +208,43 @@ pub fn apply_windows_window_branding() {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::System::Threading::GetCurrentProcessId;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, LoadImageW, SendMessageW,
-            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, WM_SETICON,
+            EnumWindows, GetSystemMetrics, GetWindowThreadProcessId, IsWindowVisible, LoadImageW,
+            SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, SM_CXICON, SM_CXSMICON,
+            SM_CYICON, SM_CYSMICON, WM_SETICON,
         };
 
         let icon_res_id = std::ptr::without_provenance::<u16>(1);
         let hinstance = GetModuleHandleW(std::ptr::null());
+        let big_w = match GetSystemMetrics(SM_CXICON) {
+            v if v > 0 => v,
+            _ => 32,
+        };
+        let big_h = match GetSystemMetrics(SM_CYICON) {
+            v if v > 0 => v,
+            _ => 32,
+        };
+        let small_w = match GetSystemMetrics(SM_CXSMICON) {
+            v if v > 0 => v,
+            _ => 16,
+        };
+        let small_h = match GetSystemMetrics(SM_CYSMICON) {
+            v if v > 0 => v,
+            _ => 16,
+        };
         let big_icon = if !hinstance.is_null() {
-            LoadImageW(hinstance, icon_res_id, IMAGE_ICON, 32, 32, LR_SHARED)
+            LoadImageW(hinstance, icon_res_id, IMAGE_ICON, big_w, big_h, LR_SHARED)
         } else {
             std::ptr::null_mut()
         };
         let small_icon = if !hinstance.is_null() {
-            LoadImageW(hinstance, icon_res_id, IMAGE_ICON, 16, 16, LR_SHARED)
+            LoadImageW(
+                hinstance,
+                icon_res_id,
+                IMAGE_ICON,
+                small_w,
+                small_h,
+                LR_SHARED,
+            )
         } else {
             std::ptr::null_mut()
         };

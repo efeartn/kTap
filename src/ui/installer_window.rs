@@ -72,7 +72,7 @@ impl InstallerWindow {
             format!("kTap {ver} Setup")
         };
         let mut vp = egui::ViewportBuilder::default()
-            .with_inner_size([560.0, 465.0])
+            .with_inner_size([560.0, 412.0])
             .with_resizable(false);
         if let Some(icon) = load_window_icon_data() {
             vp = vp.with_icon(icon);
@@ -194,6 +194,7 @@ impl eframe::App for InstallerWindow {
 
                 // Location card
                 card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     micro_heading(
                         ui,
                         if self.mode == InstallerMode::Setup {
@@ -209,53 +210,58 @@ impl eframe::App for InstallerWindow {
                         .rounding(Rounding::same(8.0))
                         .inner_margin(egui::Margin::symmetric(10.0, 7.0))
                         .show(ui, |ui| {
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if self.mode == InstallerMode::Setup {
-                                        let browse_clicked = ui
-                                            .add_enabled_ui(!self.finished, |ui| {
-                                                styled_button(
-                                                    ui,
-                                                    "Browse...",
-                                                    BTN_NEUTRAL,
-                                                    TEXT_PRIMARY,
-                                                    BORDER_CONTROL,
-                                                )
-                                                .clicked()
-                                            })
-                                            .inner;
-                                        if browse_clicked {
-                                            let mut dlg = rfd::FileDialog::new()
-                                                .set_title("Select Installation Folder");
-                                            if let Some(dir) =
-                                                nearest_existing_dir(&self.target_dir)
-                                            {
-                                                dlg = dlg.set_directory(dir);
-                                            }
-                                            if let Some(chosen) = dlg.pick_folder() {
-                                                self.target_dir = chosen;
+                            ui.horizontal(|ui| {
+                                ui.set_width(ui.available_width());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if self.mode == InstallerMode::Setup {
+                                            let browse_clicked = ui
+                                                .add_enabled_ui(!self.finished, |ui| {
+                                                    styled_button(
+                                                        ui,
+                                                        "Browse...",
+                                                        BTN_NEUTRAL,
+                                                        TEXT_PRIMARY,
+                                                        BORDER_CONTROL,
+                                                    )
+                                                    .clicked()
+                                                })
+                                                .inner;
+                                            if browse_clicked {
+                                                let mut dlg = rfd::FileDialog::new()
+                                                    .set_title("Select Installation Folder");
+                                                if let Some(dir) =
+                                                    nearest_existing_dir(&self.target_dir)
+                                                {
+                                                    dlg = dlg.set_directory(dir);
+                                                }
+                                                if let Some(chosen) = dlg.pick_folder() {
+                                                    self.target_dir = chosen;
+                                                }
                                             }
                                         }
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(
-                                                        self.target_dir.to_string_lossy().as_ref(),
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(
+                                                            self.target_dir
+                                                                .to_string_lossy()
+                                                                .as_ref(),
+                                                        )
+                                                        .monospace()
+                                                        .size(11.5)
+                                                        .color(TEXT_PRIMARY),
                                                     )
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(TEXT_PRIMARY),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
-                                },
-                            );
+                                                    .truncate(),
+                                                );
+                                            },
+                                        );
+                                    },
+                                );
+                            });
                         });
                 });
 
@@ -371,7 +377,7 @@ impl eframe::App for InstallerWindow {
 impl InstallerWindow {
     pub fn capture_screenshot(out_path: PathBuf) -> eframe::Result<()> {
         let mut vp = egui::ViewportBuilder::default()
-            .with_inner_size([560.0, 520.0])
+            .with_inner_size([560.0, 412.0])
             .with_resizable(false);
         if let Some(icon) = load_window_icon_data() {
             vp = vp.with_icon(icon);

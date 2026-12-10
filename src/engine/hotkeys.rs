@@ -1,6 +1,6 @@
 //! Global hotkey listener with adaptive polling and instant Panic Kill-Switch detection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -167,19 +167,93 @@ impl GlobalHotkeyManager {
         }
     }
 
-    fn is_combo_vk_pressed(vk: u16, is_modifier: bool) -> bool {
+    fn is_combo_vk_pressed_with<F>(vk: u16, is_modifier: bool, is_pressed: &mut F) -> bool
+    where
+        F: FnMut(u16) -> bool,
+    {
         if is_modifier {
             let fam = Self::modifier_vk_family(vk);
             if !fam.is_empty() {
-                return fam.iter().any(|&v| platform_get_async_key_state(v));
+                return fam.iter().any(|&v| is_pressed(v));
             }
         }
-        platform_get_async_key_state(vk)
+        is_pressed(vk)
+    }
+
+    /// Evaluate a single key-state poll snapshot and invoke matching callbacks.
+    /// Multi-key chords suppress shorter bindings sharing the same primary key
+    /// (except `"panic"`, which always fires unconditionally).
+    pub fn poll_once_with<F>(&self, is_pressed: F) -> usize
+    where
+        F: FnMut(u16) -> bool,
+    {
+        Self::poll_state_with(&self.state, is_pressed)
+    }
+
+    fn poll_state_with<F>(state: &Arc<Mutex<HotkeyState>>, mut is_pressed: F) -> usize
+    where
+        F: FnMut(u16) -> bool,
+    {
+        let callbacks_to_fire: Vec<HotkeyCallback> = {
+            let mut st = state.lock().expect("hotkey lock");
+            let mut max_len_by_primary: HashMap<u16, usize> = HashMap::new();
+            let mut pressed_names: HashSet<String> = HashSet::new();
+
+            for (name, entry) in &st.bindings {
+                if entry.vks.is_empty() {
+                    continue;
+                }
+                let primary_vk = entry.vks[entry.vks.len() - 1];
+                let mut all_pressed = is_pressed(primary_vk);
+                if all_pressed && entry.vks.len() > 1 {
+                    for &mod_vk in &entry.vks[..entry.vks.len() - 1] {
+                        if !Self::is_combo_vk_pressed_with(mod_vk, true, &mut is_pressed) {
+                            all_pressed = false;
+                            break;
+                        }
+                    }
+                }
+                if all_pressed {
+                    let len = entry.vks.len();
+                    max_len_by_primary
+                        .entry(primary_vk)
+                        .and_modify(|m| *m = (*m).max(len))
+                        .or_insert(len);
+                    pressed_names.insert(name.clone());
+                }
+            }
+
+            let mut to_fire = Vec::new();
+            for (name, entry) in st.bindings.iter_mut() {
+                if !pressed_names.contains(name.as_str()) {
+                    if entry.was_active {
+                        entry.was_active = false;
+                    }
+                    continue;
+                }
+                let primary_vk = entry.vks[entry.vks.len() - 1];
+                let max_len = max_len_by_primary.get(&primary_vk).copied().unwrap_or(1);
+                let suppressed = name != "panic" && max_len > 1 && entry.vks.len() < max_len;
+                if !entry.was_active {
+                    entry.was_active = true;
+                    if !suppressed {
+                        to_fire.push(Arc::clone(&entry.callback));
+                    }
+                }
+            }
+            to_fire
+        };
+
+        let count = callbacks_to_fire.len();
+        for cb in callbacks_to_fire {
+            cb();
+        }
+        count
     }
 
     fn poll_loop(state: Arc<Mutex<HotkeyState>>, cv: Arc<Condvar>) {
         loop {
-            let interval = {
+            {
                 let mut st = state.lock().expect("hotkey lock");
                 if st.stop_requested {
                     break;
@@ -197,41 +271,9 @@ impl GlobalHotkeyManager {
                 if st.bindings.is_empty() {
                     continue;
                 }
-                wait
-            };
-            let _ = interval;
-
-            let callbacks_to_fire: Vec<HotkeyCallback> = {
-                let mut st = state.lock().expect("hotkey lock");
-                let mut to_fire = Vec::new();
-                for entry in st.bindings.values_mut() {
-                    if entry.vks.is_empty() {
-                        continue;
-                    }
-                    let primary_vk = entry.vks[entry.vks.len() - 1];
-                    let mut all_pressed = platform_get_async_key_state(primary_vk);
-                    if all_pressed && entry.vks.len() > 1 {
-                        for &mod_vk in &entry.vks[..entry.vks.len() - 1] {
-                            if !Self::is_combo_vk_pressed(mod_vk, true) {
-                                all_pressed = false;
-                                break;
-                            }
-                        }
-                    }
-
-                    if all_pressed && !entry.was_active {
-                        entry.was_active = true;
-                        to_fire.push(Arc::clone(&entry.callback));
-                    } else if !all_pressed && entry.was_active {
-                        entry.was_active = false;
-                    }
-                }
-                to_fire
-            };
-
-            for cb in callbacks_to_fire {
-                cb();
             }
+
+            let _ = Self::poll_state_with(&state, platform_get_async_key_state);
         }
     }
 }

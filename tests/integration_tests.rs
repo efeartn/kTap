@@ -718,6 +718,67 @@ fn test_linux_wayland_uinput_mapping_and_fallback() {
     backend.close();
 }
 
+#[test]
+fn test_hotkey_chord_disambiguation_and_unconditional_panic() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mgr = GlobalHotkeyManager::default();
+    let start_hits = Arc::new(AtomicUsize::new(0));
+    let preset_f6_hits = Arc::new(AtomicUsize::new(0));
+    let panic_hits = Arc::new(AtomicUsize::new(0));
+    let preset_f12_hits = Arc::new(AtomicUsize::new(0));
+
+    let s = Arc::clone(&start_hits);
+    mgr.register("start_stop", "F6", move || {
+        s.fetch_add(1, Ordering::SeqCst);
+    })
+    .unwrap();
+
+    let p1 = Arc::clone(&preset_f6_hits);
+    mgr.register("preset:Alpha", "Ctrl+F6", move || {
+        p1.fetch_add(1, Ordering::SeqCst);
+    })
+    .unwrap();
+
+    let pan = Arc::clone(&panic_hits);
+    mgr.register("panic", "F12", move || {
+        pan.fetch_add(1, Ordering::SeqCst);
+    })
+    .unwrap();
+
+    let p2 = Arc::clone(&preset_f12_hits);
+    mgr.register("preset:Beta", "Ctrl+F12", move || {
+        p2.fetch_add(1, Ordering::SeqCst);
+    })
+    .unwrap();
+
+    // Pressing Ctrl+F6 (using left Ctrl 0xA2 + F6 0x75) fires ONLY preset:Alpha, suppressing F6
+    mgr.poll_once_with(|vk| vk == 0xA2 || vk == 0x75);
+    assert_eq!(preset_f6_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(start_hits.load(Ordering::SeqCst), 0);
+
+    // Releasing Ctrl while F6 remains held must NOT fire start_stop
+    mgr.poll_once_with(|vk| vk == 0x75);
+    assert_eq!(preset_f6_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(start_hits.load(Ordering::SeqCst), 0);
+
+    // Full release then solo F6 fires start_stop
+    mgr.poll_once_with(|_| false);
+    mgr.poll_once_with(|vk| vk == 0x75);
+    assert_eq!(start_hits.load(Ordering::SeqCst), 1);
+    mgr.poll_once_with(|_| false);
+
+    // Pressing Ctrl+F12 fires BOTH preset:Beta and unconditional panic
+    mgr.poll_once_with(|vk| vk == 0x11 || vk == 0x7B);
+    assert_eq!(preset_f12_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(panic_hits.load(Ordering::SeqCst), 1);
+    mgr.poll_once_with(|_| false);
+
+    // Pressing Shift+F12 still triggers panic unconditionally
+    mgr.poll_once_with(|vk| vk == 0x10 || vk == 0x7B);
+    assert_eq!(panic_hits.load(Ordering::SeqCst), 2);
+}
+
 #[cfg(windows)]
 #[test]
 fn test_windows_native_com_shortcut_creation() {

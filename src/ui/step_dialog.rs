@@ -11,8 +11,9 @@ use crate::models::action::{
 use crate::models::dsl::{format_actions_to_dsl, parse_quick_expression};
 use crate::models::keymap::{format_egui_key_combo, list_common_keys};
 use crate::ui::theme::{
-    styled_button, ACCENT_DANGER, ACCENT_WARNING, BG_CARD, BORDER_CONTROL, BORDER_SUBTLE,
-    BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    action_visual_style, pill_badge, styled_button, ACCENT_DANGER, ACCENT_WARNING, BG_CARD,
+    BORDER_CONTROL, BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY,
 };
 
 fn action_type_label(t: ActionType) -> &'static str {
@@ -411,16 +412,17 @@ impl StepEditorState {
             )
             .show(ctx, |ui| {
                 ui.set_width(448.0);
-                ui.label(
-                    RichText::new(if self.edit_id.is_some() {
-                        "Edit Action Step"
-                    } else {
-                        "New Action Step"
-                    })
-                    .size(16.0)
-                    .strong()
-                    .color(TEXT_PRIMARY),
-                );
+                let (badge_bg, badge_fg, _) = action_visual_style(self.action_type);
+                let badge_lbl = MacroAction::new(self.action_type).badge_text();
+                ui.horizontal(|ui| {
+                    pill_badge(ui, badge_lbl, badge_bg, badge_fg);
+                    ui.label(
+                        RichText::new(action_type_label(self.action_type))
+                            .size(13.5)
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                });
                 ui.add_space(8.0);
 
                 egui::Frame::none()
@@ -429,6 +431,7 @@ impl StepEditorState {
                     .rounding(Rounding::same(10.0))
                     .inner_margin(egui::Margin::same(12.0))
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         egui::Grid::new("step_dialog_grid")
                             .num_columns(2)
                             .spacing([12.0, 8.0])
@@ -494,6 +497,8 @@ impl StepEditorState {
                                                     for k in list_common_keys() {
                                                         if ui.selectable_label(self.key == k, k).clicked() {
                                                             self.key = k.to_string();
+                                                            self.capturing_key = false;
+                                                            self.error.clear();
                                                         }
                                                     }
                                                 });
@@ -516,6 +521,7 @@ impl StepEditorState {
                                                 .clicked()
                                             {
                                                 self.capturing_key = !self.capturing_key;
+                                                self.error.clear();
                                             }
                                         });
                                         ui.end_row();
@@ -632,6 +638,7 @@ impl StepEditorState {
                                         ui.label(
                                             RichText::new("Movement Mode:").color(TEXT_SECONDARY),
                                         );
+                                        let prev_mode = self.move_mode;
                                         egui::ComboBox::from_id_salt("step_move_mode")
                                             .width(210.0)
                                             .selected_text(move_mode_label(self.move_mode))
@@ -644,11 +651,23 @@ impl StepEditorState {
                                                     );
                                                 }
                                             });
+                                        if self.move_mode != prev_mode
+                                            && self.move_mode == MoveMode::Relative
+                                        {
+                                            if let Some((bx, by)) = self.pick_xy_backup.take() {
+                                                self.x_str = bx;
+                                                self.y_str = by;
+                                            }
+                                            self.picking_xy_deadline = None;
+                                        }
                                         ui.end_row();
 
-                                        ui.label(
-                                            RichText::new("Target X / Y:").color(TEXT_SECONDARY),
-                                        );
+                                        let coord_lbl = if self.move_mode == MoveMode::Relative {
+                                            "Offset dX / dY:"
+                                        } else {
+                                            "Target X / Y:"
+                                        };
+                                        ui.label(RichText::new(coord_lbl).color(TEXT_SECONDARY));
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut self.x_str)
@@ -658,7 +677,9 @@ impl StepEditorState {
                                                 egui::TextEdit::singleline(&mut self.y_str)
                                                     .desired_width(72.0),
                                             );
-                                            self.draw_pick_xy_button(ui);
+                                            if self.move_mode == MoveMode::Absolute {
+                                                self.draw_pick_xy_button(ui);
+                                            }
                                         });
                                         ui.end_row();
                                     }
@@ -721,6 +742,19 @@ impl StepEditorState {
                                     .size(11.0)
                                     .color(TEXT_SECONDARY),
                             );
+                        } else if self.action_type == ActionType::MouseMove {
+                            ui.add_space(6.0);
+                            let tip = if self.move_mode == MoveMode::Relative {
+                                "Relative mode offsets the cursor from its current position (e.g. +120, -40)."
+                            } else {
+                                "Absolute mode moves the cursor directly to screen pixel (X, Y)."
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tip).size(11.0).color(TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
                         } else if self.action_type == ActionType::RepeatBlock {
                             let disabled_cnt = self
                                 .initial_repeat_subs
@@ -753,10 +787,13 @@ impl StepEditorState {
 
                 if !self.error.is_empty() {
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("Validation Error: {}", self.error))
-                            .size(11.5)
-                            .color(ACCENT_DANGER),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Validation Error: {}", self.error))
+                                .size(11.5)
+                                .color(ACCENT_DANGER),
+                        )
+                        .wrap(),
                     );
                 }
 

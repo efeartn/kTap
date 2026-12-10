@@ -8,8 +8,9 @@ use egui::{Context, RichText, Rounding, Stroke};
 
 use crate::config::get_config_dir;
 use crate::ui::theme::{
-    styled_button, ACCENT_DANGER, ACCENT_SUCCESS, BG_CARD, BG_ELEVATED, BG_PANEL, BORDER_CONTROL,
-    BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS, CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    styled_button, ACCENT_DANGER, ACCENT_SUCCESS, BANNER_ERR_BG, BANNER_ERR_BORDER, BANNER_ERR_FG,
+    BG_CARD, BG_ELEVATED, BG_PANEL, BORDER_CONTROL, BORDER_SUBTLE, BTN_NEUTRAL, CTA_SUCCESS,
+    CTA_TEXT, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::updater::{
     apply_update_and_restart, download_update_asset, fetch_latest_release, ReleaseInfo,
@@ -227,6 +228,9 @@ impl UpdateDialogState {
                 }
                 UpdateMsg::CheckErr(err) => {
                     self.is_checking = false;
+                    self.release = None;
+                    self.notes_text.clear();
+                    self.progress_frac = 0.0;
                     self.status_title = "Update Check Failed".to_string();
                     self.meta_text = "Could not reach GitHub Releases.".to_string();
                     self.progress_text.clear();
@@ -334,20 +338,35 @@ impl UpdateDialogState {
                     ui.add(egui::ProgressBar::new(self.progress_frac).fill(ACCENT_SUCCESS));
                 }
                 if !self.progress_text.is_empty() {
-                    ui.label(RichText::new(&self.progress_text).size(11.5).color(
-                        if self.is_downloading {
-                            TEXT_PRIMARY
-                        } else {
-                            TEXT_SECONDARY
-                        },
-                    ));
+                    ui.add(
+                        egui::Label::new(RichText::new(&self.progress_text).size(11.5).color(
+                            if self.is_downloading {
+                                TEXT_PRIMARY
+                            } else {
+                                TEXT_SECONDARY
+                            },
+                        ))
+                        .wrap(),
+                    );
                 }
                 if !self.error_text.is_empty() {
-                    ui.label(
-                        RichText::new(&self.error_text)
-                            .size(11.5)
-                            .color(ACCENT_DANGER),
-                    );
+                    ui.add_space(4.0);
+                    egui::Frame::none()
+                        .fill(BANNER_ERR_BG)
+                        .stroke(Stroke::new(1.0_f32, BANNER_ERR_BORDER))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&self.error_text)
+                                        .size(11.5)
+                                        .color(BANNER_ERR_FG),
+                                )
+                                .wrap(),
+                            );
+                        });
                 }
 
                 ui.add_space(10.0);
