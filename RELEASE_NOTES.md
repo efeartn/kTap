@@ -1,23 +1,19 @@
-# kTap 1.1.0
+# kTap 1.1.1
 
-**kTap `1.1.0`** adds **Active-Window Target Lock**, **Per-Profile Global Quick-Switch Hotkeys**, live **3-second `Pick XY`** coordinate capture, trailing relative move DSL syntax, Mini-HUD status badges, and cross-platform reliability & UI polish across Windows, macOS, and Linux.
+**kTap `1.1.1`** is a maintenance and polish release bringing **global hotkey chord disambiguation**, **Simple & Studio UI refinements**, **HiDPI icon crispness**, and **dialog & state reliability fixes** across Windows, macOS, and Linux.
 
 ## What's New
 
-### New Features
-- **Active-Window Target Lock**: Scope any macro profile to a target application window title substring using native foreground window detection (**Windows** `GetForegroundWindow`, **macOS** `CGWindowListCopyWindowInfo`, **Linux X11** `_NET_ACTIVE_WINDOW` / `_NET_WM_NAME`). Includes a 3-second `Pick` window capture button (with self-capture guard), `Lock:` status badges in Studio & Simple mode, Mini-HUD `WAITING` indicator, and automatic `PausedTarget` pause + `EmergencyInputSanitizer` held-key/button release on focus loss while honoring Stop, Panic (`F12`), and `Duration` deadlines.
-- **Per-Profile Global Quick-Switch Hotkeys**: Bind global hotkeys to switch saved presets from anywhere (`AppConfig::preset_hotkeys`) via Studio's **Loop** inspector, with key-combo normalization, duplicate/control-hotkey collision filtering, and global hotkey suppression during modal dialogs and key capture.
-- **3-Second Live `Pick XY` Coordinate Capture**: Countdown coordinate picker inside the Step Inspector displays live cursor coordinates and supports clean `Escape` cancellation without closing the dialog.
-- **Trailing Relative Move DSL**: Sequence DSL now accepts `Move (+120, -40) rel` alongside `Move rel (dx, dy)`.
+### Bug Fixes & Reliability
+- **Global Hotkey Chord Disambiguation**: Multi-key chords (e.g., `Ctrl+F6` for a preset quick-switch) now cleanly suppress shorter bindings sharing the same primary key (`F6`) and prevent spurious triggers when releasing modifiers, while keeping **Panic Stop** (`F12`) unconditional.
+- **Step Selection & State Sync**: Step selection now clamps safely on sequence edits, resets cleanly on profile load or preset switch, and follows reordered steps on **Flip**. Switching, clearing, or loading profiles clears pending countdowns and resets active hotkey polling, and **Apply Loop & Hotkey Settings** persists and confirms only when validation succeeds.
+- **Step Editor (`MouseMove` & Key Capture)**: Switching `MouseMove` to **Relative** cancels/hides absolute `Pick XY` capture, relabels fields to `Offset dX / dY:`, and shows a coordinate hint; picking preset keys or toggling **Bind Key** clears stale capture/error state, and validation errors wrap cleanly inside the modal.
+- **Software Updater Error Hygiene**: Failed update checks (`CheckErr`) now clear stale release notes and progress state and display wrapped error details in a styled banner.
 
-### UI Polish & Bug Fixes
-- **Accurate `Duration` Clamping**: `RepeatMode::Duration` now clamps active waits cleanly at the deadline so timed macros exit on schedule.
-- **Enhanced Always-on-Top Mini-HUD**: Dynamically sizes to fit live `WAITING`, `RECORDING`, and `DRY` status badges alongside cycle telemetry, with a 400ms auto-dismiss race guard.
-- **Studio & Dialog Workflow Improvements**: Press `Enter` to edit the selected step; contextual Hold Duration controls; auto-height modals; `nearest_existing_dir` fallback for Setup Installer **Browse...**; one-click `SHA-256` digest copy and color-coded `KT-SEC-001..005` cards in the Security Inspector; Console copy button; and explicit error handling when spawning background threads.
-- **Cross-Platform CI & Tooling Fixes**: Switched macOS/Linux X11 active-window atom/key lookups to `c"..."` literals for zero Clippy warnings across Windows, macOS, and Linux.
-
-### Security & Compatibility
-- `target_window` is strictly validated (`<= 120` characters, zero control characters) and omitted from canonical JSON payloads when unset, keeping legacy `ktap-v1` and `kfmacro-v1` `SHA-256` integrity digests byte-identical.
+### UI Polish & HiDPI Improvements
+- **Simple Mode**: Full-width cards across both columns, full-width repeat interval slider with mint-emerald trailing fill, a new **Active Sequence Preview** card with an **Open in Studio ->** shortcut, and context-aware bottom status bar hints.
+- **Studio Mode**: Monospace hotkey pills in the **Hotkeys** hero card, stronger `1.5px` active-step card border and muted-danger delete action, full-width Inspector cards, cleaner `SHA-256` / **Copy** spacing, Console empty-state notice, and wrapped toast banners.
+- **Dialogs, Mini-HUD & HiDPI Icons**: Streamlined Step Editor action pill header, tightened Setup Installer window (`560x412`), state-colored Mini-HUD left accent stripe/border and `DRY` width allowance, `128x128` HiDPI icon textures, and Windows `GetSystemMetrics` icon sizing.
 
 ## Downloads & Integrity Verification
 

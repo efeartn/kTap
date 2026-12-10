@@ -46,10 +46,10 @@ use tempfile::TempDir;
 
 #[test]
 fn test_version_and_keymap_resolution() {
-    assert_eq!(VERSION, "1.1.0");
+    assert_eq!(VERSION, "1.1.1");
     assert_eq!(CODENAME, "");
-    assert_eq!(full_version_label(), "1.1.0");
-    assert_eq!(codename_for_version("v1.1.0"), None);
+    assert_eq!(full_version_label(), "1.1.1");
+    assert_eq!(codename_for_version("v1.1.1"), None);
     assert_eq!(codename_for_version("9.9.9"), None);
     for &(ver, name) in RELEASE_CODENAMES {
         assert_eq!(codename_for_version(ver), Some(name));

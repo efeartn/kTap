@@ -4936,15 +4936,15 @@ impl KTapApp {
                         ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(960.0, 620.0)));
                         self.app.ui_mode = UiMode::Studio;
                         self.app.update_dialog = Some(UpdateDialogState::new(Some(ReleaseInfo {
-                            tag_name: "v1.1.0".to_string(),
-                            version: "1.1.0".to_string(),
-                            name: "1.1.0".to_string(),
-                            body: "kTap 1.1.0 — Active-Window Target Lock, preset quick-switch hotkeys, live 3s Pick XY capture, Mini-HUD status badges, and duration clamping.".to_string(),
-                            html_url: "https://github.com/efeartn/kTap/releases/tag/v1.1.0".to_string(),
-                            published_at: "2026-12-05T00:00:00Z".to_string(),
+                            tag_name: "v1.1.1".to_string(),
+                            version: "1.1.1".to_string(),
+                            name: "1.1.1".to_string(),
+                            body: "kTap 1.1.1 — Global hotkey chord disambiguation, Simple & Studio UI polish, HiDPI icon scaling, Mini-HUD state accents, and dialog fixes.".to_string(),
+                            html_url: "https://github.com/efeartn/kTap/releases/tag/v1.1.1".to_string(),
+                            published_at: "2026-12-10T00:00:00Z".to_string(),
                             prerelease: false,
                             asset_name: Some("kTap-Windows-x64.exe".to_string()),
-                            download_url: Some("https://github.com/efeartn/kTap/releases/download/v1.1.0/kTap-Windows-x64.exe".to_string()),
+                            download_url: Some("https://github.com/efeartn/kTap/releases/download/v1.1.1/kTap-Windows-x64.exe".to_string()),
                             asset_size: Some(5_847_552),
                             sha256: Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()),
                             checksum_url: None,
