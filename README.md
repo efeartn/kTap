@@ -7,6 +7,7 @@
 **Fast, clean keyboard & mouse macro recorder, key repeater, and sequence studio.**  
 A free, open-source, zero-bloat alternative to TinyTask and sketchy auto-clickers — built natively in Rust for **Windows, macOS, and Linux (X11 & Wayland)**.
 
+[![Website](https://img.shields.io/badge/Website-efeartn.github.io%2FkTap-2EE59D)](https://efeartn.github.io/kTap/)
 [![CI & Release Compiler](https://github.com/efeartn/kTap/actions/workflows/ci.yml/badge.svg)](https://github.com/efeartn/kTap/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/efeartn/kTap?color=2EE59D&label=Release)](https://github.com/efeartn/kTap/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/efeartn/kTap/total?color=2EE59D&label=Downloads)](https://github.com/efeartn/kTap/releases)
@@ -14,7 +15,7 @@ A free, open-source, zero-bloat alternative to TinyTask and sketchy auto-clicker
 [![Built With: Pure Native Rust](https://img.shields.io/badge/Rust-Pure%20Native%20eframe%2Fegui-F97316)](Cargo.toml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-8B5CF6.svg)](LICENSE)
 
-[**Download**](#download) • [**Features**](#built-for-everyday-automation) • [**Screenshots**](#visual-tour) • [**Comparison**](#how-ktap-compares) • [**Sequence DSL**](#one-line-sequence-dsl) • [**Safe by Default**](#safe-by-default) • [**CLI & Source**](#cli-and-source) • [**Release Notes**](RELEASE_NOTES.md)
+[**Open Website ↗**](https://efeartn.github.io/kTap/) • [**Download**](#download) • [**Features**](#built-for-everyday-automation) • [**Screenshots**](#visual-tour) • [**Comparison**](#how-ktap-compares) • [**Sequence DSL**](#one-line-sequence-dsl) • [**Safe by Default**](#safe-by-default) • [**CLI & Source**](#cli-and-source) • [**Release Notes**](RELEASE_NOTES.md)
 
 </div>
 
