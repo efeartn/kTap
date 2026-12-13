@@ -33,7 +33,7 @@ A free, open-source, zero-bloat alternative to TinyTask and sketchy auto-clicker
 
 Most macro tools force a bad trade-off: sketchy closed-source auto-clickers with zero editing, heavy peripheral suites, or hand-written scripts. kTap gives you both simplicity and real control in one compact app:
 
-- **Simple Mode & Studio Mode** — Start repeating any key or combo in seconds with `25ms–500ms` speed presets and `±10%` timing variance, or switch to Studio Mode for a full multi-step timeline, filters, and batch editing.
+- **Simple Mode & Studio Mode** — Start repeating any key or combo in seconds with `25ms–500ms` speed presets and optional timing variance (10%, capped at ±15 ms), or switch to Studio Mode for a full multi-step timeline, filters, and batch editing.
 - **Record Live Input, Then Edit Freely (`F7`)** — Capture physical keyboard and mouse actions into clean, editable step cards (with automatic tap coalescing), or type one-line automation chains directly in the DSL bar.
 - **Auto-Pause on Alt-Tab (`Target Lock`) & Preset Hotkeys** — Pick any target window in 3 seconds so macros automatically pause and release keys if you switch apps, and bind global hotkeys to switch presets on the fly.
 - **Instant Panic Stop (`F12`) — No Stuck Keys** — Stop any running macro immediately (even mid-wait); `EmergencyInputSanitizer` releases every held modifier and mouse button in reverse order so `Shift` or `Ctrl` never stays stuck down.
@@ -89,7 +89,7 @@ sha256sum -c kTap-Linux-x64.sha256.txt && chmod +x kTap-Linux-x64
     <td width="42%" valign="top">
       <h3>Simple Mode for Everyday Repeats</h3>
       <ul>
-        <li><b>Click-to-Bind Key Capture:</b> Click <b>Bind Key</b> to capture any key or modifier combo (e.g. <code>Ctrl+Shift+F</code> or <code>Cmd+C</code>), pick speed presets (<code>25ms–500ms</code>), or toggle humanized variance (<code>±10%</code>).</li>
+        <li><b>Click-to-Bind Key Capture:</b> Click <b>Bind Key</b> to capture any key or modifier combo (e.g. <code>Ctrl+Shift+F</code> or <code>Cmd+C</code>), pick speed presets (<code>25ms–500ms</code>), or toggle timing variance (up to ±15 ms).</li>
         <li><b>Two Synchronized Workspaces:</b> Switch between <b>Simple</b> (key repeater + active sequence preview) and <b>Studio</b> (full timeline, loop inspector, recorder, and console) without losing state.</li>
         <li><b>Fast Keyboard Navigation:</b> Filter by <b>Keys</b>, <b>Waits</b>, or <b>Mouse</b>, press <code>/</code> to search, <code>Enter</code> to edit, and reorder or duplicate rows with <code>Del</code>, <code>Ctrl+D</code> / <code>⌘D</code>, <code>Space</code>, and <code>Alt+Up/Dn</code>.</li>
       </ul>
@@ -143,6 +143,17 @@ sha256sum -c kTap-Linux-x64.sha256.txt && chmod +x kTap-Linux-x64
 
 ---
 
+## Playback speed
+
+Use **Playback Speed** in Simple mode or **Studio → Loop** to adjust a macro from **0.25× to 4×**. The cycle estimate updates as you drag. For example, a 500 ms cycle takes about 250 ms at 2×. **Reset** returns to 1×.
+
+- Speed scales waits, jitter, key and click holds, double-click gaps, and inter-cycle delays. The countdown and duration limit still use real time.
+- Choose a speed before starting playback. Stop the macro or cancel its countdown to change speed or switch between live input and Dry Run.
+- Speed applies to the current session. Opening a profile, switching presets, creating a new profile, or restarting kTap restores 1×. Saved step timings stay intact. **Wait ÷2** and **Wait ×2** edit the waits themselves.
+- Timing is approximate. OS scheduling, random variance and the minimum cycle interval can affect actual playback.
+
+[Try playback speed in your browser](https://efeartn.github.io/kTap/#dsl).
+
 ## How kTap Compares
 
 | Feature | **kTap (`GPL-3.0`)** | **TinyTask** | **AutoHotkey** | **Paid / Vendor Suites** |
@@ -179,7 +190,7 @@ Press Ctrl+C -> Wait 80ms -> Press Alt+Tab -> Wait 150ms -> Press Ctrl+V
 | **Key Tap** | `Press E` • `Press Space` • `Press 1 (hold 40ms)` | Presses and releases a key with configurable hold time |
 | **Modifier Combo** | `Press Ctrl+Shift+E` • `Press Alt+F` | Holds modifiers in order, taps primary key, releases in reverse |
 | **Key Hold / Release** | `KeyDown Shift` • `KeyUp Shift` | Explicit key state transitions (auto-sanitized on stop) |
-| **Mouse Click** | `Click` • `Click Right` • `DoubleClick Left at (640, 480)` | Single, double, down, or up click at live cursor or fixed `(X, Y)` |
+| **Mouse Click** | `Click` • `Click Right` • `DoubleClick Left at (640, 480) (hold 40ms)` | Single, double, down, or up click at live cursor or fixed `(X, Y)` |
 | **Mouse Move** | `Move (500, 500)` • `Move (+120, -40) rel` | Absolute screen coordinates or relative pixel delta |
 | **Mouse Scroll** | `Scroll -3` • `Scroll +5` | Vertical (`+Up` / `-Down`) mouse wheel scrolling |
 | **Wait + Jitter** | `Wait 200ms` • `Wait 150ms ±20ms` • `Wait 1.5s` | High-precision interruptible sleep with optional humanization jitter |
@@ -261,6 +272,9 @@ cargo run -- --wayland-setup
 # Simulate a Sequence DSL recipe in safe Dry-Run mode (no live OS inputs)
 cargo run -- --expr "Press E -> Wait 200ms -> Click -> Press 1" --repeat 3 --dry-run
 
+# Preview a finite sequence at half speed without sending input
+cargo run -- --expr "Ctrl+C -> Wait 250ms -> Ctrl+V" --speed 0.5 --dry-run
+
 # Export the signed starter profile
 cargo run -- --export-default my_combo.ktap.json
 
@@ -286,6 +300,9 @@ cargo build --release --locked
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
+
+# Check website navigation and playground examples with Node.js
+node --test tests/website.test.js
 ```
 
 <details>

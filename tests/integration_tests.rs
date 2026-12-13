@@ -27,9 +27,9 @@ use ktap::models::keymap::{
     resolve_single_key,
 };
 use ktap::models::profile::{
-    create_default_profile, get_builtin_presets, MacroProfile, RepeatMode,
+    create_default_profile, get_builtin_presets, MacroProfile, PlaybackSpeed, RepeatMode,
 };
-use ktap::security::auditor::audit_profile;
+use ktap::security::auditor::{audit_at_speed, audit_profile};
 use ktap::security::integrity::{
     build_signed_envelope, load_profile_secure, parse_and_verify_envelope, save_profile_secure,
     ENVELOPE_FORMAT_ID,
@@ -46,10 +46,10 @@ use tempfile::TempDir;
 
 #[test]
 fn test_version_and_keymap_resolution() {
-    assert_eq!(VERSION, "1.1.1");
+    assert_eq!(VERSION, "1.2.0");
     assert_eq!(CODENAME, "");
-    assert_eq!(full_version_label(), "1.1.1");
-    assert_eq!(codename_for_version("v1.1.1"), None);
+    assert_eq!(full_version_label(), "1.2.0");
+    assert_eq!(codename_for_version("v1.2.0"), None);
     assert_eq!(codename_for_version("9.9.9"), None);
     for &(ver, name) in RELEASE_CODENAMES {
         assert_eq!(codename_for_version(ver), Some(name));
@@ -72,6 +72,34 @@ fn test_version_and_keymap_resolution() {
     assert!(!is_valid_key_combo("Ctrl+ctrl"));
     assert!(!is_valid_key_combo("Ctrl+Shift+Alt+Win+E")); // > 4 keys
     assert!(resolve_single_key("NoSuchKey_XYZ").is_err());
+}
+
+#[test]
+fn bracket_keys_and_click_variants_match_playback() {
+    let actions = parse_quick_expression(
+        "Press [Ctrl+C] -> KeyDown [Shift] -> KeyUp [Shift] -> Repeat 2 { DoubleClick Right -> MouseDown -> Button   Up }"
+    ).unwrap();
+    assert_eq!(actions[0].key, "Ctrl+C");
+    assert_eq!(actions[1].key, "Shift");
+    assert_eq!(actions[2].key, "Shift");
+    let clicks = &actions[3].sub_actions;
+    assert_eq!(clicks[0].button, MouseButton::Right);
+    assert_eq!(clicks[0].click_type, ClickType::Double);
+    assert_eq!(clicks[1].click_type, ClickType::Down);
+    assert_eq!(clicks[2].click_type, ClickType::Up);
+    let profile = MacroProfile {
+        actions,
+        inter_cycle_delay_ms: 10,
+        ..Default::default()
+    };
+    assert_eq!(profile.total_cycle_wait_ms(), 25 + 2 * 90 + 10);
+    let click = parse_quick_expression("DoubleClick Right at (80, 20) (hold 120ms)").unwrap();
+    let roundtrip = parse_quick_expression(&format_actions_to_dsl(&click)).unwrap();
+    assert_eq!(roundtrip[0].hold_ms, 120);
+    assert_eq!(roundtrip[0].click_type, ClickType::Double);
+    assert_eq!(roundtrip[0].x, Some(80));
+    assert!(parse_quick_expression("Click (hold 60001ms)").is_err());
+    assert!(parse_quick_expression("Wait 25ms ±999999999999999999999").is_err());
 }
 
 #[test]
@@ -224,6 +252,39 @@ fn test_security_auditor_findings() {
 }
 
 #[test]
+fn playback_speed_scales_nested_timing_and_audit_without_editing_the_profile() {
+    for raw in ["0", "-1", "0.24", "4.01", "NaN", "inf", "fast"] {
+        assert!(raw.parse::<PlaybackSpeed>().is_err());
+    }
+    let fast = PlaybackSpeed::new(4.0).unwrap();
+    let slow = PlaybackSpeed::new(0.25).unwrap();
+    let mut profile = MacroProfile {
+        repeat_mode: RepeatMode::Count,
+        repeat_count: 2,
+        inter_cycle_delay_ms: 80,
+        actions: parse_quick_expression("Repeat 2 { Wait 100ms -> Press E (hold 20ms) }").unwrap(),
+        ..Default::default()
+    };
+    let original = profile.to_payload_value();
+    let base = profile.total_cycle_wait_ms() as f64;
+    assert_eq!(fast.scale_ms(base), 80.0);
+    assert_eq!(slow.scale_ms(base), 1280.0);
+    let engine = MacroExecutor::new(Arc::new(DryRunBackend::default()), 1.0, Some(1));
+    engine.set_playback_speed(fast).unwrap();
+    let result = engine.run_blocking(profile.clone()).unwrap();
+    assert_eq!(result.cycles_completed, 2);
+    assert!(result.elapsed_seconds >= 0.13);
+    assert_eq!(profile.to_payload_value(), original);
+    profile.actions = parse_quick_expression("Click").unwrap();
+    profile.inter_cycle_delay_ms = 0;
+    assert!(audit_profile(&profile).is_clean());
+    assert!(audit_at_speed(&profile, fast)
+        .findings
+        .iter()
+        .any(|f| f.code == "KT-SEC-004"));
+}
+
+#[test]
 fn test_executor_panic_killswitch_and_recorder() {
     let backend = Arc::new(DryRunBackend::default());
     let executor = MacroExecutor::new(backend.clone(), 0.01, Some(42));
@@ -251,6 +312,9 @@ fn test_executor_panic_killswitch_and_recorder() {
     };
     hold_prof.validate().unwrap();
     assert!(exec2.start(hold_prof).unwrap());
+    assert!(exec2
+        .set_playback_speed(PlaybackSpeed::new(2.0).unwrap())
+        .is_err());
     std::thread::sleep(Duration::from_millis(60));
     exec2.panic_abort(Duration::from_millis(500));
     assert_eq!(exec2.telemetry().state, ExecutorState::PanicAborted);
@@ -260,6 +324,9 @@ fn test_executor_panic_killswitch_and_recorder() {
     // Duration limit clamps long mid-cycle Wait cleanly without overrunning
     let backend_dur = Arc::new(DryRunBackend::default());
     let exec_dur = MacroExecutor::new(backend_dur.clone(), 1.0, None);
+    exec_dur
+        .set_playback_speed(PlaybackSpeed::new(0.25).unwrap())
+        .unwrap();
     let mut dur_prof = MacroProfile {
         repeat_mode: RepeatMode::Duration,
         repeat_duration_s: 0.15,

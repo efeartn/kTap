@@ -423,7 +423,10 @@ impl InstallerWindow {
             Box::new(|cc| {
                 apply_theme(&cc.egui_ctx);
                 Ok(Box::new(CaptureInstaller {
-                    inner: InstallerWindow::new(InstallerMode::Setup, None),
+                    inner: InstallerWindow::new(
+                        InstallerMode::Setup,
+                        Some(PathBuf::from(r"%LOCALAPPDATA%\Programs\kTap")),
+                    ),
                     out_path,
                     frames: 0,
                     requested: false,

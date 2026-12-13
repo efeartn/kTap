@@ -14,8 +14,8 @@ use ktap::engine::platform::{create_os_input_backend, wayland_udev_setup_command
 use ktap::full_version_label;
 use ktap::installer::{install_keyforge, is_running_as_setup_installer, uninstall_keyforge};
 use ktap::models::dsl::{format_actions_to_dsl, parse_quick_expression};
-use ktap::models::profile::{create_default_profile, MacroProfile, RepeatMode};
-use ktap::security::auditor::audit_profile;
+use ktap::models::profile::{create_default_profile, MacroProfile, PlaybackSpeed, RepeatMode};
+use ktap::security::auditor::audit_at_speed;
 use ktap::security::integrity::{load_profile_secure, save_profile_secure};
 use ktap::ui::app::KTapApp;
 use ktap::ui::installer_window::{InstallerMode, InstallerWindow};
@@ -44,6 +44,10 @@ struct Cli {
     /// Number of repeat cycles when running via --expr (default: 1).
     #[arg(long, default_value_t = 1)]
     repeat: i64,
+
+    /// Playback multiplier from 0.25 to 4. Leaves stored timings unchanged.
+    #[arg(long, default_value = "1")]
+    speed: PlaybackSpeed,
 
     /// Simulate execution using DryRunBackend without sending real OS inputs.
     #[arg(long)]
@@ -152,7 +156,8 @@ fn run_cli_mode(cli: &Cli) -> i32 {
         };
         let mut prof = MacroProfile {
             name: "CLI Expression Macro".to_string(),
-            description: expr.clone(),
+            // Profiles cap their description at 500 characters. Keep all parsed steps.
+            description: expr.chars().take(500).collect(),
             repeat_mode: RepeatMode::Count,
             repeat_count: cli.repeat.max(1),
             inter_cycle_delay_ms: 10,
@@ -168,7 +173,12 @@ fn run_cli_mode(cli: &Cli) -> i32 {
         create_default_profile()
     };
 
-    let report = audit_profile(&profile);
+    let report = audit_at_speed(&profile, cli.speed);
+    println!(
+        "Playback: {}x (~{:.1} ms/cycle)",
+        cli.speed.multiplier(),
+        cli.speed.scale_ms(profile.total_cycle_wait_ms() as f64)
+    );
     println!("Security Audit: {}", report.badge_summary());
     for finding in &report.findings {
         println!(
@@ -191,6 +201,9 @@ fn run_cli_mode(cli: &Cli) -> i32 {
     };
     let time_scale = if cli.dry_run { 0.01 } else { 1.0 };
     let executor = MacroExecutor::new(Arc::clone(&backend), time_scale, None);
+    executor
+        .set_playback_speed(cli.speed)
+        .expect("fresh executor");
 
     println!("Executing: {}", format_actions_to_dsl(&profile.actions));
     let res = executor.run_blocking(profile.clone());

@@ -13,6 +13,41 @@ use crate::models::action::{
 };
 use crate::models::keymap::normalize_key_combo;
 
+/// Per-run multiplier. Kept outside the profile and its integrity hash.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaybackSpeed(f64);
+
+impl PlaybackSpeed {
+    pub const NORMAL: Self = Self(1.0);
+
+    pub fn new(value: f64) -> Result<Self, &'static str> {
+        if (0.25..=4.0).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("Playback speed must be between 0.25 and 4.")
+        }
+    }
+
+    pub fn multiplier(self) -> f64 {
+        self.0
+    }
+
+    pub fn scale_ms(self, ms: f64) -> f64 {
+        ms / self.0
+    }
+}
+
+impl std::str::FromStr for PlaybackSpeed {
+    type Err = &'static str;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::new(
+            raw.parse()
+                .map_err(|_| "Expected a numeric speed such as 1.5.")?,
+        )
+    }
+}
+
 pub const SCHEMA_VERSION: &str = "1.0";
 
 /// Macro sequence repetition mode.
@@ -160,7 +195,7 @@ impl MacroProfile {
         Ok(())
     }
 
-    /// Compute the minimum guaranteed wait time (in ms) within a single enabled cycle.
+    /// Nominal time per cycle, including the inter-cycle delay, before jitter.
     pub fn total_cycle_wait_ms(&self) -> i64 {
         fn sum_waits(items: &[MacroAction]) -> i64 {
             let mut total = 0i64;
@@ -170,8 +205,15 @@ impl MacroProfile {
                 }
                 match item.action_type {
                     ActionType::Wait => total = total.saturating_add(item.wait_ms),
-                    ActionType::KeyPress | ActionType::MouseClick => {
+                    ActionType::KeyPress => {
                         total = total.saturating_add(item.hold_ms);
+                    }
+                    ActionType::MouseClick => {
+                        total = total.saturating_add(match item.click_type {
+                            ClickType::Single => item.hold_ms,
+                            ClickType::Double => item.hold_ms * 2 + 40,
+                            ClickType::Down | ClickType::Up => 0,
+                        });
                     }
                     ActionType::RepeatBlock => {
                         total = total.saturating_add(

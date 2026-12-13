@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::models::action::{ActionType, ClickType, MacroAction};
 use crate::models::keymap::parse_key_combo;
-use crate::models::profile::{MacroProfile, RepeatMode};
+use crate::models::profile::{MacroProfile, PlaybackSpeed, RepeatMode};
 use crate::security::validator::MIN_SAFE_CYCLE_DELAY_MS;
 
 const DANGEROUS_KEY_COMBOS: &[(&str, &str, &[&str])] = &[
@@ -166,6 +166,10 @@ fn flatten_enabled_actions<'a>(actions: &'a [MacroAction], out: &mut Vec<&'a Mac
 
 /// Run static security and safety checks against a [`MacroProfile`].
 pub fn audit_profile(profile: &MacroProfile) -> AuditReport {
+    audit_at_speed(profile, PlaybackSpeed::NORMAL)
+}
+
+pub fn audit_at_speed(profile: &MacroProfile, speed: PlaybackSpeed) -> AuditReport {
     let mut findings = Vec::new();
     let mut enabled_flat = Vec::new();
     flatten_enabled_actions(&profile.actions, &mut enabled_flat);
@@ -184,18 +188,18 @@ pub fn audit_profile(profile: &MacroProfile) -> AuditReport {
     }
 
     // 2. Zero-delay loop starvation (KT-SEC-001)
-    let total_wait = profile.total_cycle_wait_ms();
+    let total_wait = speed.scale_ms(profile.total_cycle_wait_ms() as f64);
     let is_repeating = matches!(
         profile.repeat_mode,
         RepeatMode::Infinite | RepeatMode::Duration
     ) || (profile.repeat_mode == RepeatMode::Count && profile.repeat_count > 1);
-    if is_repeating && total_wait < MIN_SAFE_CYCLE_DELAY_MS {
+    if is_repeating && total_wait < MIN_SAFE_CYCLE_DELAY_MS as f64 {
         findings.push(AuditFinding {
             code: "KT-SEC-001".to_string(),
             severity: AuditSeverity::Warning,
             title: "Zero-Delay Loop Detected (Auto-Governor Active)".to_string(),
             description: format!(
-                "Total cycle wait time is {total_wait}ms. Running a loop without delays can \
+                "Total cycle wait time is {total_wait:.2}ms. Running a loop without delays can \
                  flood the OS input queue. kTap will automatically enforce a \
                  {MIN_SAFE_CYCLE_DELAY_MS}ms safety yield per cycle."
             ),
@@ -294,9 +298,9 @@ pub fn audit_profile(profile: &MacroProfile) -> AuditReport {
 
     // 5. Extreme click rate > 100 CPS (KT-SEC-004)
     let click_count = count_expanded_clicks(&profile.actions);
-    let effective_wait = total_wait.max(MIN_SAFE_CYCLE_DELAY_MS);
+    let effective_wait = total_wait.max(MIN_SAFE_CYCLE_DELAY_MS as f64);
     if click_count > 0 {
-        let estimated_cps = (click_count as f64 * 1000.0) / (effective_wait as f64);
+        let estimated_cps = (click_count as f64 * 1000.0) / effective_wait;
         if estimated_cps > 100.0 {
             findings.push(AuditFinding {
                 code: "KT-SEC-004".to_string(),

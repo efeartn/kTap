@@ -11,7 +11,7 @@ use rand::{Rng, SeedableRng};
 use crate::engine::backend::InputBackend;
 use crate::models::action::{ActionType, ClickType, MacroAction, MouseButton, MoveMode};
 use crate::models::keymap::{parse_key_combo, resolve_single_key, KeyInfo};
-use crate::models::profile::{MacroProfile, RepeatMode};
+use crate::models::profile::{MacroProfile, PlaybackSpeed, RepeatMode};
 use crate::security::validator::{validate_profile_complexity, MIN_SAFE_CYCLE_DELAY_MS};
 
 /// Lifecycle states of the [`MacroExecutor`].
@@ -88,6 +88,7 @@ struct SharedControl {
     held_buttons: HashSet<MouseButton>,
     rng: StdRng,
     time_scale: f64,
+    speed: PlaybackSpeed,
 }
 
 struct CompiledStep {
@@ -161,10 +162,20 @@ impl MacroExecutor {
                 held_buttons: HashSet::new(),
                 rng,
                 time_scale: time_scale.max(0.0),
+                speed: PlaybackSpeed::NORMAL,
             })),
             stop_cv: Arc::new(Condvar::new()),
             worker: Mutex::new(None),
         }
+    }
+
+    pub fn set_playback_speed(&self, speed: PlaybackSpeed) -> Result<(), String> {
+        let mut st = self.ctrl.lock().expect("executor lock");
+        if st.running {
+            return Err("Stop the macro before changing playback speed.".into());
+        }
+        st.speed = speed;
+        Ok(())
     }
 
     pub fn set_backend(&self, new_backend: Arc<dyn InputBackend>) -> Result<(), String> {
@@ -438,13 +449,17 @@ impl MacroExecutor {
                     break;
                 }
 
-                let mut inter_delay_ms = profile.inter_cycle_delay_ms;
-                let cycle_elapsed_ms = cycle_start.elapsed().as_secs_f64() * 1000.0;
-                if inter_delay_ms <= 0 && cycle_elapsed_ms < (MIN_SAFE_CYCLE_DELAY_MS as f64) {
-                    inter_delay_ms = MIN_SAFE_CYCLE_DELAY_MS;
-                }
-                if inter_delay_ms > 0 {
-                    Self::interruptible_wait(&ctrl, &cv, inter_delay_ms, 0);
+                // Playback speed never shortens the minimum OS yield.
+                let remaining_ms =
+                    MIN_SAFE_CYCLE_DELAY_MS as f64 - cycle_start.elapsed().as_secs_f64() * 1000.0;
+                if profile.inter_cycle_delay_ms > 0 || remaining_ms > 0.0 {
+                    Self::wait_with_floor(
+                        &ctrl,
+                        &cv,
+                        profile.inter_cycle_delay_ms,
+                        0,
+                        remaining_ms,
+                    );
                 }
             }
             Ok(())
@@ -666,6 +681,16 @@ impl MacroExecutor {
         wait_ms: i64,
         jitter_ms: i64,
     ) {
+        Self::wait_with_floor(ctrl, cv, wait_ms, jitter_ms, 0.0);
+    }
+
+    fn wait_with_floor(
+        ctrl: &Arc<Mutex<SharedControl>>,
+        cv: &Arc<Condvar>,
+        wait_ms: i64,
+        jitter_ms: i64,
+        minimum_ms: f64,
+    ) {
         let mut st = ctrl.lock().expect("executor lock");
         let mut effective_ms = wait_ms as f64;
         if jitter_ms > 0 {
@@ -673,7 +698,7 @@ impl MacroExecutor {
             let delta = st.rng.gen_range(-j..=j);
             effective_ms = (effective_ms + delta).max(1.0);
         }
-        let duration_s = (effective_ms / 1000.0) * st.time_scale;
+        let duration_s = st.speed.scale_ms(effective_ms).max(minimum_ms) / 1000.0 * st.time_scale;
         if duration_s <= 0.0 {
             if st
                 .duration_deadline

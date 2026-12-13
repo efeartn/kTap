@@ -28,9 +28,9 @@ use crate::models::action::{
 use crate::models::dsl::{format_actions_to_dsl, parse_quick_expression};
 use crate::models::keymap::{format_egui_key_combo, list_common_keys, normalize_key_combo};
 use crate::models::profile::{
-    create_default_profile, get_builtin_presets, MacroProfile, RepeatMode,
+    create_default_profile, get_builtin_presets, MacroProfile, PlaybackSpeed, RepeatMode,
 };
-use crate::security::auditor::{audit_profile, AuditReport, AuditSeverity};
+use crate::security::auditor::{audit_at_speed, AuditReport, AuditSeverity};
 use crate::security::integrity::{
     compute_payload_sha256, load_profile_secure, save_profile_secure,
 };
@@ -172,6 +172,7 @@ pub struct KTapApp {
     // Cached cycle & audit metrics
     cached_enabled_count: usize,
     cached_cycle_wait_ms: i64,
+    speed: PlaybackSpeed,
     last_audit: AuditReport,
     cached_sha256: String,
     cached_nodes: usize,
@@ -204,6 +205,33 @@ pub struct KTapApp {
     last_cursor_poll: Instant,
 }
 
+fn repeater_timing(interval: i64, jitter: bool) -> (i64, i64, i64) {
+    let interval = interval.clamp(25, 2000);
+    let hold = 25.min(interval - 5);
+    let variance = if jitter {
+        ((interval + 5) / 10).min(15)
+    } else {
+        0
+    };
+    (hold, interval - hold, variance)
+}
+
+// Only offer the key repeater if it can reproduce the whole sequence exactly.
+fn repeater_interval(profile: &MacroProfile) -> Option<i64> {
+    let [key, wait] = profile.actions.as_slice() else {
+        return None;
+    };
+    let interval = key.hold_ms + wait.wait_ms;
+    (key.enabled
+        && wait.enabled
+        && key.action_type == ActionType::KeyPress
+        && wait.action_type == ActionType::Wait
+        && profile.inter_cycle_delay_ms == 0
+        && repeater_timing(interval, wait.jitter_ms > 0)
+            == (key.hold_ms, wait.wait_ms, wait.jitter_ms))
+        .then_some(interval)
+}
+
 impl KTapApp {
     pub fn run() -> eframe::Result<()> {
         let mut vp = egui::ViewportBuilder::default()
@@ -228,6 +256,10 @@ impl KTapApp {
     }
 
     pub fn new(ctx: Context, check_updates: bool) -> Self {
+        Self::initialize(ctx, check_updates, true)
+    }
+
+    fn initialize(ctx: Context, check_updates: bool, enable_hotkeys: bool) -> Self {
         let app_config = load_app_config(None);
         let (presets, builtin_names) = Self::build_presets_catalog();
 
@@ -282,6 +314,7 @@ impl KTapApp {
             ss_key: app_config.simple_spammer.key.clone(),
             cached_enabled_count: profile.actions.iter().filter(|a| a.enabled).count(),
             cached_cycle_wait_ms: profile.total_cycle_wait_ms(),
+            speed: PlaybackSpeed::NORMAL,
             ss_interval_ms: app_config.simple_spammer.interval_ms.clamp(25, 2000),
             ss_jitter_enabled: app_config.simple_spammer.jitter_enabled,
             ss_slider_dirty_at: None,
@@ -364,7 +397,7 @@ impl KTapApp {
         ));
 
         app.rebind_hotkeys();
-        if platform_supports_key_polling() {
+        if enable_hotkeys && platform_supports_key_polling() {
             app.hotkey_manager.start();
         }
 
@@ -542,6 +575,7 @@ impl KTapApp {
         self.step_filter = StepFilter::All;
         self.record_undo();
         self.profile = preset;
+        self.speed = PlaybackSpeed::NORMAL;
         self.selected_step_index = (!self.profile.actions.is_empty()).then_some(0);
         self.sync_profile_settings_to_ui();
         self.rebind_hotkeys();
@@ -552,16 +586,12 @@ impl KTapApp {
     }
 
     fn sync_profile_to_simple_spammer_fields(&mut self) {
+        self.ss_slider_dirty_at = None;
         let acts = &self.profile.actions;
-        if acts.len() == 2
-            && acts[0].enabled
-            && acts[1].enabled
-            && acts[0].action_type == ActionType::KeyPress
-            && acts[1].action_type == ActionType::Wait
-        {
+        if let Some(interval) = repeater_interval(&self.profile) {
             self.simple_task = SimpleTask::Spammer;
             self.ss_key = acts[0].key.clone();
-            self.ss_interval_ms = (acts[0].hold_ms + acts[1].wait_ms).clamp(25, 2000);
+            self.ss_interval_ms = interval;
             self.ss_jitter_enabled = acts[1].jitter_ms > 0;
         } else {
             self.simple_task = SimpleTask::Sequence;
@@ -582,14 +612,16 @@ impl KTapApp {
     }
 
     fn sync_ui_settings_to_profile(&mut self) -> bool {
+        // Commit loop settings and bindings together only after validation.
+        let mut candidate = self.profile.clone();
         let parse_res: Result<(), String> = (|| {
-            match self.profile.repeat_mode {
+            match candidate.repeat_mode {
                 RepeatMode::Duration => {
                     let dur: f64 =
                         self.repeat_val_str.trim().parse().map_err(|_| {
                             "Repeat duration must be a number (seconds).".to_string()
                         })?;
-                    self.profile.repeat_duration_s = dur;
+                    candidate.repeat_duration_s = dur;
                 }
                 RepeatMode::Count => {
                     let val: i64 = self
@@ -597,11 +629,11 @@ impl KTapApp {
                         .trim()
                         .parse()
                         .map_err(|_| "Repeat count must be an integer.".to_string())?;
-                    self.profile.repeat_count = val;
+                    candidate.repeat_count = val;
                 }
                 RepeatMode::Infinite => {}
             }
-            self.profile.inter_cycle_delay_ms = self
+            candidate.inter_cycle_delay_ms = self
                 .cycle_delay_str
                 .trim()
                 .parse()
@@ -610,21 +642,22 @@ impl KTapApp {
             let s = self.hk_start_str.trim();
             let r = self.hk_rec_str.trim();
             let p = self.hk_panic_str.trim();
-            self.profile.start_stop_hotkey = if s.is_empty() { "F6" } else { s }.to_string();
-            self.profile.record_hotkey = if r.is_empty() { "F7" } else { r }.to_string();
-            self.profile.panic_hotkey = if p.is_empty() { "F12" } else { p }.to_string();
+            candidate.start_stop_hotkey = if s.is_empty() { "F6" } else { s }.to_string();
+            candidate.record_hotkey = if r.is_empty() { "F7" } else { r }.to_string();
+            candidate.panic_hotkey = if p.is_empty() { "F12" } else { p }.to_string();
             let tw = self.target_window_str.trim();
-            self.profile.target_window = if tw.is_empty() {
+            candidate.target_window = if tw.is_empty() {
                 None
             } else {
                 Some(tw.to_string())
             };
-            self.profile.validate()?;
-            Ok(())
+            candidate.validate()
         })();
 
         match parse_res {
             Ok(()) => {
+                self.profile = candidate;
+                self.refresh_cached_metrics();
                 let control = [
                     self.profile.start_stop_hotkey.as_str(),
                     self.profile.record_hotkey.as_str(),
@@ -655,14 +688,15 @@ impl KTapApp {
             }
         };
         self.ss_key = key_norm.clone();
-        let interval = self.ss_interval_ms.clamp(25, 2000);
-        let hold_ms = 25.min(interval - 5);
-        let wait_ms = (interval - hold_ms).max(5);
-        let jitter_ms = if self.ss_jitter_enabled {
-            ((interval as f64 * 0.1).round() as i64).clamp(1, 15)
-        } else {
-            0
-        };
+        self.ss_slider_dirty_at = None;
+        if repeater_interval(&self.profile) == Some(self.ss_interval_ms)
+            && self.profile.actions[0].key == key_norm
+            && (self.profile.actions[1].jitter_ms > 0) == self.ss_jitter_enabled
+        {
+            return true;
+        }
+        let (hold_ms, wait_ms, jitter_ms) =
+            repeater_timing(self.ss_interval_ms, self.ss_jitter_enabled);
 
         let Ok(act1) = make_key_press(&key_norm, hold_ms, &format!("Tap {key_norm}")) else {
             return false;
@@ -687,7 +721,10 @@ impl KTapApp {
 
     fn refresh_cached_metrics(&mut self) {
         self.cached_enabled_count = self.profile.actions.iter().filter(|a| a.enabled).count();
-        self.cached_cycle_wait_ms = self.profile.total_cycle_wait_ms();
+        self.cached_cycle_wait_ms = self
+            .speed
+            .scale_ms(self.profile.total_cycle_wait_ms() as f64)
+            .round() as i64;
     }
 
     fn record_undo(&mut self) {
@@ -773,7 +810,7 @@ impl KTapApp {
     }
 
     fn run_security_audit(&mut self) {
-        let report = audit_profile(&self.profile);
+        let report = audit_at_speed(&self.profile, self.speed);
         self.last_audit = report.clone();
         self.security_dirty = true;
         if self.ui_mode == UiMode::Studio && self.inspector_tab == InspectorTab::Security {
@@ -879,6 +916,10 @@ impl KTapApp {
 
     fn launch_executor_now(&mut self) {
         self.countdown_deadline = None;
+        if let Err(err) = self.executor.set_playback_speed(self.speed) {
+            self.show_toast(err, ToastLevel::Error, 5);
+            return;
+        }
         if self.dry_run {
             self.dry_run_backend.clear();
             let b: Arc<dyn InputBackend> = self.dry_run_backend.clone();
@@ -902,8 +943,9 @@ impl KTapApp {
                     self.platform_caps.backend_name
                 };
                 self.log_event(&format!(
-                    "Started macro [{}] in {mode_lbl} mode ({}).",
+                    "Started macro [{}] at {}× in {mode_lbl} mode ({}).",
                     self.profile.name,
+                    self.speed.multiplier(),
                     self.profile.repeat_mode.as_str()
                 ));
             }
@@ -999,6 +1041,7 @@ impl KTapApp {
                     self.step_filter = StepFilter::All;
                     self.record_undo();
                     self.profile = loaded;
+                    self.speed = PlaybackSpeed::NORMAL;
                     self.selected_step_index = (!self.profile.actions.is_empty()).then_some(0);
                     self.app_config.last_profile_path = Some(path.to_string_lossy().to_string());
                     self.sync_profile_settings_to_ui();
@@ -1025,13 +1068,21 @@ impl KTapApp {
     }
 
     fn save_profile_dialog(&mut self) {
+        if self.ui_mode == UiMode::Simple
+            && self.simple_task == SimpleTask::Spammer
+            && !self.apply_simple_spammer_to_profile(false)
+        {
+            return;
+        }
+        if !self.sync_ui_settings_to_profile() {
+            return;
+        }
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Save kTap Macro Profile")
             .set_file_name("my_macro.ktap.json")
             .add_filter("kTap Macro JSON", &["json"])
             .save_file()
         {
-            self.sync_ui_settings_to_profile();
             match save_profile_secure(&mut self.profile, &path) {
                 Ok(saved) => {
                     self.app_config.last_profile_path = Some(saved.to_string_lossy().to_string());
@@ -1060,6 +1111,7 @@ impl KTapApp {
         self.filter_query.clear();
         self.step_filter = StepFilter::All;
         self.record_undo();
+        self.speed = PlaybackSpeed::NORMAL;
         self.profile = MacroProfile {
             name: "Custom Macro Profile".to_string(),
             description: "Created in kTap".to_string(),
@@ -1734,10 +1786,13 @@ impl KTapApp {
                                         {
                                             if mode == UiMode::Studio
                                                 && self.simple_task == SimpleTask::Spammer
+                                                && !self.apply_simple_spammer_to_profile(false)
                                             {
-                                                self.apply_simple_spammer_to_profile(false);
+                                                continue;
                                             }
-                                            self.sync_ui_settings_to_profile();
+                                            if !self.sync_ui_settings_to_profile() {
+                                                continue;
+                                            }
                                             self.ui_mode = mode;
                                             if mode == UiMode::Simple {
                                                 self.sync_profile_to_simple_spammer_fields();
@@ -2083,7 +2138,7 @@ impl KTapApp {
                                             ui.label(
                                                 RichText::new(format!(
                                                     "{ms} ms ({:.1} / sec)",
-                                                    1000.0 / (ms as f64)
+                                                    1000.0 * self.speed.multiplier() / (ms as f64)
                                                 ))
                                                 .monospace()
                                                 .strong()
@@ -2143,8 +2198,9 @@ impl KTapApp {
                                 if ui
                                     .checkbox(
                                         &mut self.ss_jitter_enabled,
-                                        "Humanized timing variance (\u{00B1}10%)",
+                                        format!("Timing variance  ±{} ms", repeater_timing(self.ss_interval_ms, true).2),
                                     )
+                                    .on_hover_text("Vary each interval by 10%, up to 15 ms either way.")
                                     .changed()
                                     && self.apply_simple_spammer_to_profile(true)
                                 {
@@ -2167,8 +2223,9 @@ impl KTapApp {
                                                 ACCENT_PRIMARY,
                                             )
                                             .clicked()
+                                                && self.apply_simple_spammer_to_profile(false)
+                                                && self.sync_ui_settings_to_profile()
                                             {
-                                                self.apply_simple_spammer_to_profile(false);
                                                 self.ui_mode = UiMode::Studio;
                                                 self.save_persistent_state();
                                             }
@@ -2181,12 +2238,9 @@ impl KTapApp {
                                 } else {
                                     self.ss_key.trim()
                                 };
-                                let interval = self.ss_interval_ms.clamp(25, 2000);
-                                let hold_ms = 25.min(interval - 5);
-                                let wait_ms = (interval - hold_ms).max(5);
-                                let jitter_str = if self.ss_jitter_enabled {
-                                    let j =
-                                        ((interval as f64 * 0.1).round() as i64).clamp(1, 15);
+                                let (hold_ms, wait_ms, j) =
+                                    repeater_timing(self.ss_interval_ms, self.ss_jitter_enabled);
+                                let jitter_str = if j > 0 {
                                     format!(" (\u{00B1}{j}ms)")
                                 } else {
                                     String::new()
@@ -2434,15 +2488,9 @@ impl KTapApp {
                             }
 
                             ui.add_space(6.0);
-                            if ui
-                                .checkbox(
-                                    &mut self.dry_run,
-                                    "Dry-Run Simulation (safe preview, no OS input)",
-                                )
-                                .changed()
-                            {
-                                self.save_persistent_state();
-                            }
+                            self.draw_playback_speed(ui, is_running);
+                            ui.add_space(6.0);
+                            self.draw_dry_run_toggle(ui, is_running);
 
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
@@ -2593,10 +2641,61 @@ impl KTapApp {
         })
     }
 
+    fn draw_playback_speed(&mut self, ui: &mut egui::Ui, is_running: bool) {
+        let mut rate = self.speed.multiplier();
+        ui.horizontal(|ui| {
+            micro_heading(ui, "PLAYBACK SPEED");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("~{} ms/cycle", self.cached_cycle_wait_ms))
+                        .monospace()
+                        .size(11.0)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+        });
+        ui.add_enabled_ui(!is_running && self.countdown_deadline.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 106.0).max(80.0);
+                ui.add(egui::Slider::new(&mut rate, 0.25..=4.0)
+                    .step_by(0.05).show_value(false))
+                    .on_hover_text("Scales waits, holds and cycle delays for this session. Saved steps stay unchanged.");
+                ui.label(RichText::new(format!("{rate:.2}×")).monospace().strong().size(12.0).color(ACCENT_PRIMARY));
+                if ghost_button(ui, "Reset", TEXT_SECONDARY).on_hover_text("Restore 1× playback").clicked() {
+                    rate = 1.0;
+                }
+            });
+        }).response.on_disabled_hover_text("Stop playback or cancel the countdown to change speed.");
+        if rate != self.speed.multiplier() {
+            self.speed = PlaybackSpeed::new(rate).expect("bounded slider");
+            self.refresh_cached_metrics();
+            self.run_security_audit();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn draw_dry_run_toggle(&mut self, ui: &mut egui::Ui, is_running: bool) {
+        if ui
+            .add_enabled(
+                !is_running && self.countdown_deadline.is_none(),
+                egui::Checkbox::new(&mut self.dry_run, "Dry run (no input)"),
+            )
+            .on_hover_text("Preview the macro without sending keyboard or mouse events.")
+            .on_disabled_hover_text("Stop playback or cancel the countdown to change input mode.")
+            .changed()
+        {
+            self.save_persistent_state();
+        }
+    }
+
     fn draw_primary_cta(&mut self, ui: &mut egui::Ui, is_running: bool, height: f32) {
+        let action = if self.dry_run { "Dry Run" } else { "Macro" };
         let (text, fill, fg) = if is_running {
             (
-                format!("\u{25A0} Stop Macro ({})", self.profile.start_stop_hotkey),
+                format!(
+                    "\u{25A0} Stop {action} ({})",
+                    self.profile.start_stop_hotkey
+                ),
                 ACCENT_DANGER,
                 Color32::WHITE,
             )
@@ -2606,13 +2705,19 @@ impl KTapApp {
                 .as_secs_f32()
                 .max(0.1);
             (
-                format!("Starting in {rem:.1}s ({})", self.profile.start_stop_hotkey),
+                format!(
+                    "Cancel start · {rem:.1}s ({})",
+                    self.profile.start_stop_hotkey
+                ),
                 ACCENT_WARNING,
                 CTA_TEXT,
             )
         } else {
             (
-                format!("\u{25B6} Start Macro ({})", self.profile.start_stop_hotkey),
+                format!(
+                    "\u{25B6} Start {action} ({})",
+                    self.profile.start_stop_hotkey
+                ),
                 CTA_SUCCESS,
                 CTA_TEXT,
             )
@@ -2745,6 +2850,7 @@ impl KTapApp {
                             self.step_filter = StepFilter::All;
                             self.record_undo();
                             self.profile = p;
+                            self.speed = PlaybackSpeed::NORMAL;
                             self.selected_step_index =
                                 (!self.profile.actions.is_empty()).then_some(0);
                             self.sync_profile_settings_to_ui();
@@ -2875,8 +2981,10 @@ impl KTapApp {
                         );
                         ui.label(
                             RichText::new(format!(
-                                "Cycle: {}ms \u{2022} {:.1}s",
-                                self.cached_cycle_wait_ms, telem.elapsed_seconds
+                                "{}× · ~{}ms · {:.1}s",
+                                self.speed.multiplier(),
+                                self.cached_cycle_wait_ms,
+                                telem.elapsed_seconds
                             ))
                             .monospace()
                             .size(11.0)
@@ -2961,12 +3069,7 @@ impl KTapApp {
                             }
                         });
                         ui.add_space(6.0);
-                        if ui
-                            .checkbox(&mut self.dry_run, "Dry-Run Simulation")
-                            .changed()
-                        {
-                            self.save_persistent_state();
-                        }
+                        self.draw_dry_run_toggle(ui, is_running);
                         if let Some(ref tw) = self.profile.target_window {
                             let lock_col = if telem.state == ExecutorState::PausedTarget {
                                 ACCENT_WARNING
@@ -3169,23 +3272,17 @@ impl KTapApp {
             });
             let has_waits = Self::has_wait_steps(&self.profile.actions);
             ui.add_enabled_ui(has_waits, |ui| {
-                if styled_button(ui, "2\u{00D7}", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
+                if styled_button(ui, "Wait ÷2", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
                     .on_hover_text("Halve all wait durations (2\u{00D7} faster)")
                     .on_disabled_hover_text("Add a Wait step to scale timings")
                     .clicked()
                 {
                     self.scale_wait_times(0.5);
                 }
-                if styled_button(
-                    ui,
-                    "0.5\u{00D7}",
-                    BTN_NEUTRAL,
-                    TEXT_SECONDARY,
-                    BORDER_SUBTLE,
-                )
-                .on_hover_text("Double all wait durations (2\u{00D7} slower)")
-                .on_disabled_hover_text("Add a Wait step to scale timings")
-                .clicked()
+                if styled_button(ui, "Wait ×2", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
+                    .on_hover_text("Double all wait durations (2\u{00D7} slower)")
+                    .on_disabled_hover_text("Add a Wait step to scale timings")
+                    .clicked()
                 {
                     self.scale_wait_times(2.0);
                 }
@@ -3335,7 +3432,7 @@ impl KTapApp {
                             )
                             .clicked()
                             {
-                                let recipe = format_actions_to_dsl(&self.profile.actions);
+                                let recipe = self.dsl_input.clone();
                                 let len = recipe.len();
                                 ui.ctx().copy_text(recipe);
                                 self.show_toast(
@@ -3405,14 +3502,14 @@ impl KTapApp {
                                     }
                                 });
                             } else {
-                                ui.centered_and_justified(|ui| {
-                                    ui.label(
-                                        RichText::new(
-                                            "No steps in macro sequence.\nSelect a Template above or click '+ Key', '+ Wait', '+ Click' below.",
-                                        )
-                                        .color(TEXT_MUTED)
-                                        .size(12.5),
-                                    );
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space((list_h * 0.25).max(8.0));
+                                    ui.label(RichText::new("Build your first sequence").strong().size(16.0));
+                                    ui.label(RichText::new("Choose a template above or add a step below.").color(TEXT_SECONDARY));
+                                    ui.add_space(6.0);
+                                    if styled_button(ui, "+ Add a step", CTA_SUCCESS, CTA_TEXT, CTA_SUCCESS).clicked() {
+                                        self.step_dialog = Some(StepEditorState::for_new());
+                                    }
                                 });
                             }
                         } else {
@@ -3951,6 +4048,8 @@ impl KTapApp {
                                                 self.save_persistent_state();
                                             }
 
+                                            ui.add_space(8.0);
+                                            self.draw_playback_speed(ui, is_running);
                                             ui.add_space(10.0);
                                             micro_heading(ui, "GLOBAL HOTKEY BINDINGS");
                                             ui.add_space(4.0);
@@ -4936,15 +5035,15 @@ impl KTapApp {
                         ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(960.0, 620.0)));
                         self.app.ui_mode = UiMode::Studio;
                         self.app.update_dialog = Some(UpdateDialogState::new(Some(ReleaseInfo {
-                            tag_name: "v1.1.1".to_string(),
-                            version: "1.1.1".to_string(),
-                            name: "1.1.1".to_string(),
-                            body: "kTap 1.1.1 — Global hotkey chord disambiguation, Simple & Studio UI polish, HiDPI icon scaling, Mini-HUD state accents, and dialog fixes.".to_string(),
-                            html_url: "https://github.com/efeartn/kTap/releases/tag/v1.1.1".to_string(),
-                            published_at: "2026-12-10T00:00:00Z".to_string(),
+                            tag_name: format!("v{VERSION}"),
+                            version: VERSION.to_string(),
+                            name: full_version_label(),
+                            body: "Adjust playback speed from 0.25× to 4×, preview cycle timing, and keep your original steps intact.".to_string(),
+                            html_url: format!("https://github.com/efeartn/kTap/releases/tag/v{VERSION}"),
+                            published_at: "2026-12-13T00:00:00Z".to_string(),
                             prerelease: false,
                             asset_name: Some("kTap-Windows-x64.exe".to_string()),
-                            download_url: Some("https://github.com/efeartn/kTap/releases/download/v1.1.1/kTap-Windows-x64.exe".to_string()),
+                            download_url: Some(format!("https://github.com/efeartn/kTap/releases/download/v{VERSION}/kTap-Windows-x64.exe")),
                             asset_size: Some(5_847_552),
                             sha256: Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()),
                             checksum_url: None,
@@ -5023,7 +5122,7 @@ impl KTapApp {
             Box::new(move |cc| {
                 apply_theme(&cc.egui_ctx);
                 let mut runner = ScreenshotRunner {
-                    app: KTapApp::new(cc.egui_ctx.clone(), false),
+                    app: KTapApp::initialize(cc.egui_ctx.clone(), false, false),
                     out_dir,
                     step_idx: 0,
                     wait_frames: 0,
@@ -5033,5 +5132,30 @@ impl KTapApp {
                 Ok(Box::new(runner))
             }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simple_mode_only_adopts_exact_repeater_timings() {
+        let mut profile = MacroProfile {
+            inter_cycle_delay_ms: 0,
+            actions: parse_quick_expression("Press E -> Wait 75ms ±10ms").unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(repeater_interval(&profile), Some(100));
+        profile.inter_cycle_delay_ms = 50;
+        assert_eq!(repeater_interval(&profile), None);
+        profile.inter_cycle_delay_ms = 0;
+        profile.actions[1].jitter_ms = 7;
+        assert_eq!(repeater_interval(&profile), None);
+        profile.actions[1].jitter_ms = 0;
+        profile.actions[0].hold_ms = 60;
+        assert_eq!(repeater_interval(&profile), None);
+        assert_eq!(repeater_timing(25, true), (20, 5, 3));
+        assert_eq!(repeater_timing(500, true), (25, 475, 15));
     }
 }

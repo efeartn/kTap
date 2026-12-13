@@ -40,15 +40,15 @@
       <a class="brand" href="#top" aria-label="kTap home">
         <img src="favicon.png" alt="" width="24" height="24" />
         <span class="brand-name">kTap</span>
-        <span class="version-pill" id="nav-version">v1.1.1</span>
+        <span class="version-pill" id="nav-version">v1.2.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
         <a href="#workspace">Workspace</a>
-        <a href="#dsl">DSL Playground</a>
+        <a href="#dsl">Playground</a>
         <a href="#compare">Compare</a>
         <a href="#platforms">Platforms</a>
-        <a href="#download">Download</a>
+        <a href="#download">All builds</a>
       </nav>
 
       <div class="nav-actions">
@@ -72,10 +72,10 @@
     <div class="mobile-menu" id="mobile-menu" hidden>
       <div class="container mobile-menu-inner">
         <a href="#workspace">Workspace</a>
-        <a href="#dsl">DSL Playground</a>
+        <a href="#dsl">Playground</a>
         <a href="#compare">Compare</a>
         <a href="#platforms">Platforms</a>
-        <a href="#download">Download</a>
+        <a href="#download">All builds</a>
         <a href="https://github.com/efeartn/kTap" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
       </div>
     </div>
@@ -85,41 +85,57 @@
     <!-- Hero -->
     <section class="hero" id="top">
       <div class="container">
-        <div class="hero-copy">
-          <p class="eyebrow">Open-Source GPL-3.0 &middot; Windows &middot; macOS &middot; Linux</p>
-          <h1>Keyboard &amp; mouse macros, without the bloat or guesswork.</h1>
-          <p class="hero-lead">
-            Record live input into editable steps, repeat keys with natural timing, or write one-line sequences. One tiny native Rust binary &mdash; zero Electron, zero telemetry, zero stuck keys.
-          </p>
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Open-source macro recorder</p>
+            <h1>Record once.<br /><span>Replay on cue.</span></h1>
+            <p class="hero-lead">Turn keyboard shortcuts and mouse clicks into reusable macros. Fine-tune every step and run it with a hotkey on Windows, macOS, or Linux.</p>
+            <div class="hero-actions">
+              <div class="primary-cta-group">
+                <a class="btn btn-primary btn-lg" id="hero-download-btn" href="#download">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  <span id="hero-download-label">Choose a download</span>
+                </a>
+                <span class="cta-meta" id="hero-download-meta">v1.2.0 &middot; Free for desktop</span>
+              </div>
 
-          <div class="hero-actions">
-            <div class="primary-cta-group">
-              <a class="btn btn-primary btn-lg" id="hero-download-btn" href="https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                <span id="hero-download-label">Download for Windows</span>
-              </a>
-              <span class="cta-meta" id="hero-download-meta">v1.1.1 &middot; Setup Installer (.exe) &middot; Free &amp; Open Source</span>
+              <a class="btn btn-secondary btn-lg" href="#dsl">Try in browser <span aria-hidden="true">↓</span></a>
             </div>
-
-            <div class="secondary-cta-group">
-              <a class="btn btn-secondary btn-lg" href="https://github.com/efeartn/kTap" target="_blank" rel="noopener noreferrer">View on GitHub</a>
-              <a class="text-link" href="#download">All platforms &darr;</a>
+            <div class="shortcut-strip" aria-label="Default global hotkeys">
+              <div class="shortcut-item"><kbd>F6</kbd><span>Start / Stop</span></div>
+              <div class="shortcut-item"><kbd>F7</kbd><span>Record</span></div>
+              <div class="shortcut-item"><kbd>F12</kbd><span>Panic stop</span></div>
             </div>
           </div>
 
-          <div class="shortcut-strip" aria-label="Default global hotkeys">
-            <div class="shortcut-item"><kbd>F6</kbd><span>Start / Stop</span></div>
-            <div class="shortcut-item"><kbd>F7</kbd><span>Record Live</span></div>
-            <div class="shortcut-item"><kbd>F12</kbd><span>Panic &amp; Release Keys</span></div>
+          <div class="demo">
+            <div class="demo-head"><span><span class="signal"></span> Macro preview</span><span class="demo-mode">Dry run</span></div>
+            <div class="key-stage" aria-hidden="true">
+              <div class="keycap" id="key-mod">Ctrl</div><span>+</span><div class="keycap accent-key" id="key-main">C</div>
+            </div>
+            <div class="demo-track" aria-hidden="true">
+              <span class="current">Copy</span><span>Switch apps</span><span>Paste</span>
+            </div>
+            <div class="demo-foot">
+              <button class="btn btn-primary" id="demo-play" type="button">▶ &nbsp; Play preview</button>
+              <span id="demo-state" role="status">Ctrl+C → Alt+Tab → Ctrl+V</span>
+            </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <!-- Workspace Showcase -->
-        <div class="workspace-frame" id="workspace">
+    <section class="section" id="workspace">
+      <div class="container">
+        <div class="section-head">
+          <p class="section-kicker">Workspace tour</p>
+          <h2>From a single key to a full sequence</h2>
+        </div>
+        <div class="workspace-frame">
           <div class="workspace-toolbar">
             <div class="tablist" role="tablist" aria-label="kTap interface views">
               <button class="tab-btn is-active" type="button" role="tab" aria-selected="true" data-view="studio">Studio Mode</button>
@@ -128,10 +144,10 @@
               <button class="tab-btn" type="button" role="tab" aria-selected="false" data-view="hud">Mini HUD</button>
               <button class="tab-btn" type="button" role="tab" aria-selected="false" data-view="updater">Updater</button>
             </div>
-            <span class="stage-meta" id="workspace-mode-badge">Native eframe / egui</span>
+            <button type="button" id="expand-view" class="text-link">Enlarge ↗</button>
           </div>
 
-          <div class="workspace-stage" id="workspace-stage">
+          <div class="workspace-stage" id="workspace-stage" role="tabpanel" tabindex="0">
             <img
               id="workspace-img"
               src="screenshots/studio_mode.png"
@@ -144,56 +160,60 @@
 
           <div class="workspace-caption">
             <span class="caption-dot" aria-hidden="true"></span>
-            <p id="workspace-caption-text">Studio Mode combines a 4-card telemetry strip, filterable step cards, one-line Sequence DSL bar, and right-hand Loop, Recorder, Security, and Console tabs.</p>
+            <p id="workspace-caption-text">Build a sequence in Studio. Double-click each step to edit timing, then set repeat counts and hotkeys in the Loop panel.</p>
           </div>
         </div>
       </div>
     </section>
 
+    <dialog id="viewer" aria-label="Enlarged workspace screenshot">
+      <form method="dialog"><button class="btn btn-secondary btn-sm">Close ×</button></form>
+      <img alt="" />
+    </dialog>
+
     <!-- Editorial Feature Grid -->
     <section class="section">
       <div class="container">
         <div class="section-head">
-          <p class="section-kicker">Core Design</p>
-          <h2>Built for real desktop and gaming workflows</h2>
-          <p class="section-sub">Most macro utilities force a bad trade-off between uneditable recorders and hand-written scripts. kTap gives you visual clarity with deterministic control.</p>
+          <p class="section-kicker">Workflow</p>
+          <h2>Record, refine, and stay in control</h2>
         </div>
 
         <div class="spec-grid">
           <article class="spec-cell">
             <span class="spec-num">01</span>
             <h3>Record once, edit every millisecond</h3>
-            <p>Press <kbd>F7</kbd> to capture live keyboard and mouse actions into clean step cards with automatic tap coalescing &mdash; tweak holds, jitter, or coordinates without re-recording.</p>
+            <p>Press <kbd>F7</kbd> to record, then press it again to stop. Adjust key holds, pauses, and click positions in Studio.</p>
           </article>
 
           <article class="spec-cell">
             <span class="spec-num">02</span>
-            <h3>Alt-Tab without chaos</h3>
-            <p>Active-Window Target Lock lets you pick a window in 3 seconds. Switch focus away and kTap automatically pauses execution and releases held keys; bind global hotkeys to switch presets instantly.</p>
+            <h3>Keep macros in the right window</h3>
+            <p>Use Target Lock to pick a window. On supported desktops, switching away pauses playback and releases held keys.</p>
           </article>
 
           <article class="spec-cell">
             <span class="spec-num">03</span>
-            <h3>Panic stop that actually cleans up</h3>
-            <p><kbd>F12</kbd> interrupts running loops immediately &mdash; even mid-wait &mdash; and runs <code>EmergencyInputSanitizer</code> to release every held modifier or mouse button in reverse order.</p>
+            <h3>Stop mid-step</h3>
+            <p>Press <kbd>F12</kbd> to interrupt a loop, even during a wait. kTap releases the keys and mouse buttons it holds.</p>
           </article>
 
           <article class="spec-cell">
             <span class="spec-num">04</span>
-            <h3>Native speed, zero browser bloat</h3>
-            <p>Compiled in pure Rust with <code>eframe</code> / <code>egui</code> and direct OS input FFI. One compact standalone binary with no Electron runtime, no Python environment, no ads, and no telemetry.</p>
+            <h3>Change playback speed</h3>
+            <p>Slow a sequence to 0.25× or speed it up to 4×. Check the cycle estimate as you adjust, then reset to 1× without editing your saved steps.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- Interactive DSL Playground -->
+    <!-- Interactive Playground -->
     <section class="section section-alt" id="dsl">
       <div class="container">
         <div class="section-head">
           <p class="section-kicker">Interactive Preview</p>
-          <h2>One-Line Sequence DSL</h2>
-          <p class="section-sub">Type or edit a macro chain below just like inside kTap&rsquo;s Studio DSL bar, inspect the parsed steps, and run a simulated dry-run cycle.</p>
+          <h2>Try a macro in your browser</h2>
+          <p class="section-sub">Pick an example or write a sequence. The preview highlights each step at a readable pace without sending any input. Copy the command to test it with kTap.</p>
         </div>
 
         <div class="dsl-studio">
@@ -205,16 +225,22 @@
               <button class="chip-btn" type="button" data-dsl="Repeat 3 { Press F -> Wait 120ms ±15ms } -> Click Right at (640, 480)">3&times; Repeat</button>
               <button class="chip-btn" type="button" data-dsl="Move (+120, -40) rel -> Scroll -3 -> Wait 140ms ±10ms -> DoubleClick Left">Scroll &amp; Click</button>
             </div>
-            <div class="dsl-summary" id="dsl-summary">5 steps &middot; ~350 ms/cycle</div>
           </div>
 
+          <div class="playback-row">
+            <label for="dsl-speed">Playback speed</label>
+            <input id="dsl-speed" type="range" min="0.25" max="4" step="0.05" value="1" />
+            <output for="dsl-speed" id="dsl-rate">1.00×</output>
+            <button class="chip-btn" type="button" id="dsl-reset">Reset</button>
+            <span class="dsl-summary" id="dsl-summary">5 steps · ~375 ms</span>
+          </div>
           <div class="dsl-input-row">
             <span class="dsl-badge" aria-hidden="true">DSL</span>
             <label class="sr-only" for="dsl-input">Sequence DSL expression</label>
             <input
               id="dsl-input"
               class="dsl-input"
-              type="text"
+              type="text" maxlength="4096" aria-describedby="dsl-error"
               value="Press E -> Wait 200ms ±10ms -> Click -> Wait 100ms ±5ms -> Press 1"
               spellcheck="false"
               autocomplete="off"
@@ -224,7 +250,7 @@
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <polygon points="6 4 20 12 6 20 6 4" />
                 </svg>
-                <span>Simulate Dry-Run</span>
+                <span>Preview steps</span>
               </button>
               <button class="btn btn-secondary btn-sm" id="dsl-copy-cli" type="button">Copy CLI</button>
             </div>
@@ -235,7 +261,7 @@
           <div class="dsl-steps" id="dsl-steps" aria-live="polite"></div>
 
           <div class="dsl-cli-preview">
-            <span class="cli-prefix">CLI Dry-Run:</span>
+            <span class="cli-prefix">CLI dry run</span>
             <code id="dsl-cli-text">ktap --expr "Press E -> Wait 200ms ±10ms -> Click -> Wait 100ms ±5ms -> Press 1" --repeat 3 --dry-run</code>
           </div>
         </div>
@@ -323,7 +349,7 @@
       <div class="container split-grid">
         <div class="split-panel">
           <p class="section-kicker">Cross-Platform</p>
-          <h2>Native OS input everywhere</h2>
+          <h2>Desktop support</h2>
           <p class="panel-lead">Direct Rust FFI per operating system &mdash; no Java, Python, or wrapper daemon required.</p>
 
           <div class="os-list">
@@ -348,7 +374,7 @@
                 <strong>Linux (Wayland &amp; X11)</strong>
                 <span class="os-badge">uinput + libXtst</span>
               </div>
-              <p>Native injection and hotkeys on GNOME, KDE, Sway, Hyprland, and X11. Grant non-root <code>/dev/uinput</code> access with one command:</p>
+              <p>Native injection and hotkeys on GNOME, KDE, Sway, Hyprland, and X11. Print setup instructions for <code>/dev/uinput</code> access with</p>
               <div class="inline-cmd">
                 <code>ktap --wayland-setup</code>
                 <button class="copy-mini" type="button" data-copy="ktap --wayland-setup">Copy</button>
@@ -359,8 +385,8 @@
 
         <div class="split-panel">
           <p class="section-kicker">Trust &amp; Safety</p>
-          <h2>Safe by default, never a black box</h2>
-          <p class="panel-lead">You shouldn&rsquo;t have to gamble on mystery executables just to repeat keystrokes.</p>
+          <h2>Before you run a macro</h2>
+          <p class="panel-lead">Use Dry Run to check the sequence before sending input.</p>
 
           <ul class="safety-list">
             <li>
@@ -396,8 +422,8 @@
       <div class="container">
         <div class="section-head">
           <p class="section-kicker">Releases</p>
-          <h2>Download kTap <span class="muted-ver" id="download-version">v1.1.1</span></h2>
-          <p class="section-sub">Compiled cleanly on GitHub Actions from open source and published with individual SHA-256 manifests.</p>
+          <h2>Download kTap <span class="muted-ver" id="download-version">v1.2.0</span></h2>
+          <p class="section-sub">Choose a build for your desktop. Each download includes a separate SHA-256 checksum.</p>
         </div>
 
         <div class="download-grid">
@@ -407,7 +433,7 @@
               <span class="dl-tag dl-tag-rec">Recommended</span>
             </div>
             <h3>Setup Installer</h3>
-            <p>Zero-elevation per-user install with Start Menu / Desktop shortcuts and clean uninstaller.</p>
+            <p>Install for your account with Start Menu and desktop shortcuts. No administrator access required.</p>
             <div class="dl-actions">
               <a class="btn btn-primary btn-sm" href="https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe">kTap-Setup-Windows-x64.exe</a>
               <a class="sha-link" href="https://github.com/efeartn/kTap/releases/latest/download/kTap-Setup-Windows-x64.exe.sha256.txt">SHA-256</a>
@@ -420,7 +446,7 @@
               <span class="dl-tag">Portable</span>
             </div>
             <h3>Single Executable</h3>
-            <p>Drop anywhere and run with no installation step. Configs stay cleanly in AppData.</p>
+            <p>Run the executable directly. Settings are stored in AppData.</p>
             <div class="dl-actions">
               <a class="btn btn-secondary btn-sm" href="https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe">kTap-Windows-x64.exe</a>
               <a class="sha-link" href="https://github.com/efeartn/kTap/releases/latest/download/kTap-Windows-x64.exe.sha256.txt">SHA-256</a>
@@ -456,7 +482,7 @@
 
         <div class="download-footnotes">
           <div class="smartscreen-note">
-            <strong>SmartScreen Note:</strong> Community builds are not yet Authenticode-signed, so Windows may show an &ldquo;Unknown publisher&rdquo; dialog on first run. Verify any binary against <a href="https://github.com/efeartn/kTap/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> or build directly from source.
+            <strong>Windows SmartScreen</strong> — Community builds are not yet Authenticode-signed, so Windows may show an &ldquo;Unknown publisher&rdquo; dialog on first run. Verify any binary against <a href="https://github.com/efeartn/kTap/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> or build directly from source.
           </div>
 
           <div class="source-build">
@@ -490,6 +516,7 @@
     </div>
   </footer>
 
+  <script src="dsl.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

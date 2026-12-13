@@ -55,7 +55,7 @@ fn click_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?i)^(?:(?P<btn1>left|right|middle|x1|x2|l|r|m)?\s*(?P<kind>double[\s\-]?click|dclick|click|lclick|rclick|mclick|mousedown|mouseup|button\s+down|button\s+up))(?:\s+(?P<btn2>left|right|middle|x1|x2))?(?:\s+at\s+(?:cursor|\(\s*(?P<x>-?\d+)\s*,\s*(?P<y>-?\d+)\s*\)))?$",
+            r"(?i)^(?:(?P<btn1>left|right|middle|x1|x2|l|r|m)?\s*(?P<kind>double[\s\-]?click|dclick|click|lclick|rclick|mclick|mousedown|mouseup|button\s+down|button\s+up))(?:\s+(?P<btn2>left|right|middle|x1|x2))?(?:\s+at\s+(?:cursor|\(\s*(?P<x>-?\d+)\s*,\s*(?P<y>-?\d+)\s*\)))?(?:\s*\(\s*hold\s+(?P<hold>\d+)\s*ms\s*\))?$",
         )
         .expect("valid click regex")
     })
@@ -209,7 +209,9 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
             };
             let jitter_ms = caps
                 .name("jitter")
-                .and_then(|m| m.as_str().parse::<i64>().ok())
+                .map(|m| m.as_str().parse::<i64>())
+                .transpose()
+                .map_err(|_| "Invalid wait jitter.".to_string())?
                 .unwrap_or(0);
             return make_wait(wait_ms.max(1), jitter_ms, "");
         }
@@ -217,7 +219,9 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
 
     // 3. Mouse Click step
     if let Some(caps) = click_re().captures(text) {
-        let kind = caps["kind"].to_ascii_lowercase().replace('-', " ");
+        let kind = caps["kind"]
+            .to_ascii_lowercase()
+            .replace(['-', ' ', '\t'], "");
         let btn_raw = caps
             .name("btn1")
             .or_else(|| caps.name("btn2"))
@@ -238,9 +242,9 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
         };
 
         let click_type = match kind.as_str() {
-            "double click" | "dclick" => ClickType::Double,
-            "mousedown" | "button down" => ClickType::Down,
-            "mouseup" | "button up" => ClickType::Up,
+            "doubleclick" | "dclick" => ClickType::Double,
+            "mousedown" | "buttondown" => ClickType::Down,
+            "mouseup" | "buttonup" => ClickType::Up,
             _ => ClickType::Single,
         };
 
@@ -254,22 +258,28 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
             .map(|m| m.as_str().parse::<i64>())
             .transpose()
             .map_err(|_| "Invalid click Y coordinate.".to_string())?;
-        return make_mouse_click(button, click_type, x, y, 25, "");
+        let hold = caps
+            .name("hold")
+            .map(|m| m.as_str().parse::<i64>())
+            .transpose()
+            .map_err(|_| "Invalid click hold duration.".to_string())?
+            .unwrap_or(25);
+        return make_mouse_click(button, click_type, x, y, hold, "");
     }
 
     // 4. KeyDown / KeyUp
     if let Some(caps) = keydown_re().captures(text) {
-        let info = resolve_single_key(&caps["key"])?;
+        let info = resolve_single_key(key_token(&caps))?;
         return make_key_down(info.canonical_name, "");
     }
     if let Some(caps) = keyup_re().captures(text) {
-        let info = resolve_single_key(&caps["key"])?;
+        let info = resolve_single_key(key_token(&caps))?;
         return make_key_up(info.canonical_name, "");
     }
 
     // 5. Explicit Key Press
     if let Some(caps) = press_re().captures(text) {
-        let combo = normalize_key_combo(&caps["key"])?;
+        let combo = normalize_key_combo(key_token(&caps))?;
         let hold = caps
             .name("hold")
             .map(|m| m.as_str().parse::<i64>())
@@ -339,6 +349,17 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
     ))
 }
 
+/// The optional opening bracket is outside the capture, but the greedy key
+/// pattern can consume the closing one. Preserve literal bracket keys.
+fn key_token<'a>(caps: &regex::Captures<'a>) -> &'a str {
+    let key = caps.name("key").expect("key capture");
+    if caps[0][..key.start()].ends_with('[') && key.len() > 1 {
+        key.as_str().strip_suffix(']').unwrap_or(key.as_str())
+    } else {
+        key.as_str()
+    }
+}
+
 /// Parse a human-readable Quick-Forge expression into a list of [`MacroAction`] steps.
 pub fn parse_quick_expression(expression: &str) -> Result<Vec<MacroAction>, String> {
     if expression.trim().is_empty() {
@@ -381,9 +402,14 @@ pub fn format_action_to_dsl(action: &MacroAction) -> String {
                     };
                     format!("{} {kind}", action.button.capitalize())
                 };
-            match (action.x, action.y) {
+            let click = match (action.x, action.y) {
                 (Some(x), Some(y)) => format!("{base} at ({x}, {y})"),
                 _ => base,
+            };
+            if action.hold_ms != 25 {
+                format!("{click} (hold {}ms)", action.hold_ms)
+            } else {
+                click
             }
         }
         ActionType::MouseMove => {

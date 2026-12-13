@@ -7,9 +7,7 @@ fn main() -> eframe::Result<()> {
 
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--installer") {
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            std::env::set_var("KTAP_CONFIG_DIR", PathBuf::from(appdata).join("kTap"));
-        }
+        std::env::set_var("KTAP_CONFIG_DIR", r"%APPDATA%\kTap");
         return ktap::ui::installer_window::InstallerWindow::capture_screenshot(
             out_dir.join("setup_installer.png"),
         );

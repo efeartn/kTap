@@ -22,8 +22,8 @@ pub const BORDER_FOCUS: Color32 = Color32::from_rgb(0x2E, 0xE5, 0x9D);
 
 // Typography Hierarchy
 pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xF1, 0xF5, 0xF9);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x8B, 0x98, 0xA9);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x5E, 0x6B, 0x7C);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xAE, 0xBD, 0xCE);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x88, 0x99, 0xAE);
 pub const CTA_TEXT: Color32 = Color32::from_rgb(0x05, 0x19, 0x10);
 
 // Cohesive Mint-Emerald + Calm Slate Accent System
@@ -32,7 +32,7 @@ pub const ACCENT_PRIMARY_HOVER: Color32 = Color32::from_rgb(0x24, 0xCF, 0x8B);
 pub const ACCENT_SUCCESS: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
 pub const CTA_SUCCESS: Color32 = Color32::from_rgb(0x2E, 0xE5, 0x9D);
 pub const CTA_SUCCESS_HOVER: Color32 = Color32::from_rgb(0x24, 0xCF, 0x8B);
-pub const SEGMENT_ACTIVE: Color32 = Color32::from_rgb(0x1A, 0x22, 0x2E);
+pub const SEGMENT_ACTIVE: Color32 = Color32::from_rgb(0x13, 0x37, 0x30);
 pub const SEGMENT_ACTIVE_HOVER: Color32 = Color32::from_rgb(0x21, 0x2B, 0x3A);
 pub const ACCENT_WARNING: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 pub const ACCENT_DANGER: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
@@ -318,7 +318,7 @@ pub fn card_frame() -> egui::Frame {
 pub fn micro_heading(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(text)
-            .font(FontId::proportional(10.0))
+            .font(FontId::proportional(10.5))
             .strong()
             .color(TEXT_MUTED),
     );

@@ -54,6 +54,12 @@ jobs:
       - name: Check Formatting (rustfmt)
         run: cargo fmt --all -- --check
 
+      - name: Test website examples and navigation
+        if: runner.os == 'Linux'
+        run: |
+          node --check docs/app.js
+          node --test tests/website.test.js
+
       - name: Run Clippy Static Linter (-D warnings)
         run: cargo clippy --all-targets -- -D warnings
 
@@ -110,7 +116,7 @@ jobs:
         run: |
           BIN=$(find dist -maxdepth 1 -type f ! -name "*.txt" ! -name "*Setup*" | head -n 1)
           "$BIN" --version
-          "$BIN" --expr "Press E -> Wait 50ms -> Click -> Press 1" --repeat 2 --dry-run
+          "$BIN" --expr "Press E -> Wait 50ms -> Click -> Press 1" --speed 1.5 --repeat 2 --dry-run
 
       - name: Upload Compiled Binary & SHA-256 Checksum Artifact
         uses: actions/upload-artifact@v6

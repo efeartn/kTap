@@ -1,26 +1,27 @@
-# kTap 1.1.1
+# kTap 1.2.0
 
-**kTap `1.1.1`** is a maintenance and polish release bringing **global hotkey chord disambiguation**, **Simple & Studio UI refinements**, **HiDPI icon crispness**, and **dialog & state reliability fixes** across Windows, macOS, and Linux.
+Adjust playback from **0.25× to 4×** without rewriting your macro. Find **Playback Speed** in Simple mode or **Studio → Loop** and watch the cycle estimate change. Select **Reset** to return to 1×.
 
-## What's New
+Speed applies to waits, timing variance, holds, double-click gaps, and delays between cycles. Start countdowns and duration limits use real time. Loading a profile or preset or restarting kTap restores normal speed. Existing profiles need no conversion.
 
-### Bug Fixes & Reliability
-- **Global Hotkey Chord Disambiguation**: Multi-key chords (e.g., `Ctrl+F6` for a preset quick-switch) now cleanly suppress shorter bindings sharing the same primary key (`F6`) and prevent spurious triggers when releasing modifiers, while keeping **Panic Stop** (`F12`) unconditional.
-- **Step Selection & State Sync**: Step selection now clamps safely on sequence edits, resets cleanly on profile load or preset switch, and follows reordered steps on **Flip**. Switching, clearing, or loading profiles clears pending countdowns and resets active hotkey polling, and **Apply Loop & Hotkey Settings** persists and confirms only when validation succeeds.
-- **Step Editor (`MouseMove` & Key Capture)**: Switching `MouseMove` to **Relative** cancels/hides absolute `Pick XY` capture, relabels fields to `Offset dX / dY:`, and shows a coordinate hint; picking preset keys or toggling **Bind Key** clears stale capture/error state, and validation errors wrap cleanly inside the modal.
-- **Software Updater Error Hygiene**: Failed update checks (`CheckErr`) now clear stale release notes and progress state and display wrapped error details in a styled banner.
+Try the [interactive playground](https://efeartn.github.io/kTap/#dsl) or preview a sequence locally without sending input.
 
-### UI Polish & HiDPI Improvements
-- **Simple Mode**: Full-width cards across both columns, full-width repeat interval slider with mint-emerald trailing fill, a new **Active Sequence Preview** card with an **Open in Studio ->** shortcut, and context-aware bottom status bar hints.
-- **Studio Mode**: Monospace hotkey pills in the **Hotkeys** hero card, stronger `1.5px` active-step card border and muted-danger delete action, full-width Inspector cards, cleaner `SHA-256` / **Copy** spacing, Console empty-state notice, and wrapped toast banners.
-- **Dialogs, Mini-HUD & HiDPI Icons**: Streamlined Step Editor action pill header, tightened Setup Installer window (`560x412`), state-colored Mini-HUD left accent stripe/border and `DRY` width allowance, `128x128` HiDPI icon textures, and Windows `GetSystemMetrics` icon sizing.
+```sh
+ktap --expr "Press E -> Wait 200ms -> DoubleClick Left" --speed 0.5 --repeat 2 --dry-run
+```
 
-## Downloads & Integrity Verification
+## Desktop improvements
 
-Every release binary is compiled on GitHub Actions (`windows-latest`, `macos-latest`, `ubuntu-latest`) alongside individual `.sha256.txt` manifests and a combined `SHA256SUMS.txt`:
+- Active tabs and secondary labels are easier to read. An empty Studio timeline now offers a direct way to add a step.
+- Dry Run and playback speed stay locked during countdowns and playback. The start button shows which mode will run.
+- Simple mode preserves custom holds, jitter and inter-cycle delays when switching workspaces.
+- Invalid settings stop profile saves. Timing estimates update after applying loop settings, and click-rate warnings account for playback speed.
+- Double-clicks, bracketed shortcuts and custom mouse holds now survive parsing and copying. Long CLI sequences no longer fail the profile description length check.
 
-- **Windows Setup Installer (`x64`)**: `kTap-Setup-Windows-x64.exe`
-- **Windows Portable (`x64`)**: `kTap-Windows-x64.exe`
-- **macOS (`arm64`)**: `kTap-macOS-arm64`
-- **Linux (`x86_64`)**: `kTap-Linux-x64`
-- **Combined SHA-256 Manifest**: `SHA256SUMS.txt`
+## Website
+
+Explore the new keyboard demo, enlarge screenshots, and preview macro timing with a speed slider. The playground checks key names and numeric limits before offering a CLI command. Mobile devices now get the desktop download list.
+
+## Downloads
+
+Windows x64 is available as an installer or portable executable. Choose the arm64 binary for Apple Silicon or the x64 binary for Linux. Compare the download with its individual SHA-256 checksum or the attached `SHA256SUMS.txt`.
