@@ -18,6 +18,7 @@ pub enum ActionType {
     MouseScroll,
     Wait,
     RepeatBlock,
+    TypeText,
 }
 
 impl ActionType {
@@ -31,6 +32,7 @@ impl ActionType {
             Self::MouseScroll => "mouse_scroll",
             Self::Wait => "wait",
             Self::RepeatBlock => "repeat_block",
+            Self::TypeText => "type_text",
         }
     }
 
@@ -44,6 +46,7 @@ impl ActionType {
             "mouse_scroll" => Ok(Self::MouseScroll),
             "wait" => Ok(Self::Wait),
             "repeat_block" => Ok(Self::RepeatBlock),
+            "type_text" => Ok(Self::TypeText),
             _ => Err(format!("Unsupported action_type: {s:?}")),
         }
     }
@@ -174,6 +177,8 @@ pub struct MacroAction {
     pub jitter_ms: i64,
     pub repeat_count: i64,
     pub sub_actions: Vec<MacroAction>,
+    pub text: String,
+    pub char_delay_ms: i64,
 }
 
 impl MacroAction {
@@ -196,6 +201,8 @@ impl MacroAction {
             jitter_ms: 0,
             repeat_count: 2,
             sub_actions: Vec::new(),
+            text: String::new(),
+            char_delay_ms: 15,
         }
     }
 
@@ -275,6 +282,27 @@ impl MacroAction {
                     sub.validate()?;
                 }
             }
+            ActionType::TypeText => {
+                if self.text.is_empty() {
+                    return Err("text must be a non-empty string.".to_string());
+                }
+                if self.text.chars().count() > 500 {
+                    return Err("text cannot exceed 500 characters.".to_string());
+                }
+                if self
+                    .text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                {
+                    return Err(
+                        "text cannot contain control characters other than newline or tab."
+                            .to_string(),
+                    );
+                }
+                if !(0..=5_000).contains(&self.char_delay_ms) {
+                    return Err("char_delay_ms must be between 0 and 5000 ms.".to_string());
+                }
+            }
         }
         Ok(())
     }
@@ -290,6 +318,7 @@ impl MacroAction {
             ActionType::MouseScroll => "SCROLL",
             ActionType::Wait => "WAIT",
             ActionType::RepeatBlock => "LOOP",
+            ActionType::TypeText => "TYPE",
         }
     }
 
@@ -364,6 +393,25 @@ impl MacroAction {
                     inner.push_str(&format!(" ... (+{} more)", self.sub_actions.len() - 4));
                 }
                 format!("{prefix}Repeat {}x {{ {inner} }}", self.repeat_count)
+            }
+            ActionType::TypeText => {
+                let escaped = self
+                    .text
+                    .replace('\\', "\\\\")
+                    .replace('\n', "\\n")
+                    .replace('\t', "\\t");
+                let preview = if escaped.chars().count() > 24 {
+                    let cut: String = escaped.chars().take(23).collect();
+                    format!("{cut}\u{2026}")
+                } else {
+                    escaped
+                };
+                let delay = if self.char_delay_ms != 15 {
+                    format!(" (delay {}ms)", self.char_delay_ms)
+                } else {
+                    String::new()
+                };
+                format!("{prefix}Type \"{preview}\"{delay}")
             }
         }
     }
@@ -448,6 +496,10 @@ impl MacroAction {
                     "sub_actions".to_string(),
                     Value::Array(self.sub_actions.iter().map(Self::to_json_value).collect()),
                 );
+            }
+            ActionType::TypeText => {
+                map.insert("text".to_string(), Value::String(self.text.clone()));
+                map.insert("char_delay_ms".to_string(), Value::from(self.char_delay_ms));
             }
         }
         Value::Object(map)
@@ -557,6 +609,15 @@ impl MacroAction {
             None => 2,
             Some(v) => require_int(v, "repeat_count")?,
         };
+        let text = match obj.get("text") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(s)) => s.clone(),
+            Some(_) => return Err("text must be a string.".to_string()),
+        };
+        let char_delay_ms = match obj.get("char_delay_ms") {
+            None => 15,
+            Some(v) => require_int(v, "char_delay_ms")?,
+        };
 
         let mut action = Self {
             action_type,
@@ -576,6 +637,8 @@ impl MacroAction {
             jitter_ms,
             repeat_count,
             sub_actions,
+            text,
+            char_delay_ms,
         };
         action.validate()?;
         Ok(action)
@@ -683,6 +746,15 @@ pub fn make_repeat_block(
     let mut act = MacroAction::new(ActionType::RepeatBlock);
     act.repeat_count = repeat_count;
     act.sub_actions = sub_actions;
+    act.label = label.to_string();
+    act.validate()?;
+    Ok(act)
+}
+
+pub fn make_type_text(text: &str, char_delay_ms: i64, label: &str) -> Result<MacroAction, String> {
+    let mut act = MacroAction::new(ActionType::TypeText);
+    act.text = text.to_string();
+    act.char_delay_ms = char_delay_ms;
     act.label = label.to_string();
     act.validate()?;
     Ok(act)

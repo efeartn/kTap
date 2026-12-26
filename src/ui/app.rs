@@ -22,8 +22,8 @@ use crate::engine::platform::{
 };
 use crate::engine::recorder::{MacroRecorder, RecorderConfig};
 use crate::models::action::{
-    make_key_press, make_mouse_click, make_mouse_move, make_mouse_scroll, make_wait, ActionType,
-    ClickType, MacroAction, MouseButton, MoveMode,
+    make_key_press, make_mouse_click, make_mouse_move, make_mouse_scroll, make_type_text,
+    make_wait, ActionType, ClickType, MacroAction, MouseButton, MoveMode,
 };
 use crate::models::dsl::{format_actions_to_dsl, parse_quick_expression};
 use crate::models::keymap::{format_egui_key_combo, list_common_keys, normalize_key_combo};
@@ -1143,7 +1143,10 @@ impl KTapApp {
                     StepFilter::All => true,
                     StepFilter::Key => matches!(
                         act.action_type,
-                        ActionType::KeyPress | ActionType::KeyDown | ActionType::KeyUp
+                        ActionType::KeyPress
+                            | ActionType::KeyDown
+                            | ActionType::KeyUp
+                            | ActionType::TypeText
                     ),
                     StepFilter::Wait => {
                         matches!(act.action_type, ActionType::Wait | ActionType::RepeatBlock)
@@ -1206,6 +1209,19 @@ impl KTapApp {
                     act.sub_actions.len()
                 )
             }
+            ActionType::TypeText => {
+                let escaped = act
+                    .text
+                    .replace('\\', "\\\\")
+                    .replace('\n', "\\n")
+                    .replace('\t', "\\t");
+                if escaped.chars().count() > 28 {
+                    let cut: String = escaped.chars().take(27).collect();
+                    format!("Type \"{cut}\u{2026}\"")
+                } else {
+                    format!("Type \"{escaped}\"")
+                }
+            }
         };
         if raw.chars().count() > 44 {
             let cut: String = raw.chars().take(43).collect();
@@ -1261,6 +1277,13 @@ impl KTapApp {
                 .map(MacroAction::describe)
                 .collect::<Vec<_>>()
                 .join(" -> "),
+            ActionType::TypeText => {
+                format!(
+                    "{} chars \u{2022} {}ms/char",
+                    act.text.chars().count(),
+                    act.char_delay_ms
+                )
+            }
         };
         let combined = if !act.label.is_empty() && !detail.is_empty() {
             format!("{} \u{2022} {detail}", act.label)
@@ -1302,6 +1325,13 @@ impl KTapApp {
                 }
             }
             ActionType::RepeatBlock => format!("{}\u{00D7} loop", act.repeat_count),
+            ActionType::TypeText => {
+                format!(
+                    "{} ch \u{00B7} {}ms",
+                    act.text.chars().count(),
+                    act.char_delay_ms
+                )
+            }
             _ => "State".to_string(),
         }
     }
@@ -2329,7 +2359,7 @@ impl KTapApp {
                                 ui.add_space(8.0);
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new("Syntax: Press KEY -> Wait MS \u{00B1}JITTER -> Click -> Move (X, Y) -> Scroll DY -> Repeat N { ... }")
+                                        RichText::new("Syntax: Press KEY -> Type \"text\" -> Wait MS \u{00B1}JITTER -> Click -> Move (X, Y) -> Scroll DY -> Repeat N { ... }")
                                             .size(10.5)
                                             .color(TEXT_MUTED),
                                     )
@@ -3807,6 +3837,7 @@ impl KTapApp {
                     ui.horizontal(|ui| {
                         let quick_adds: Vec<(&str, Result<MacroAction, String>)> = vec![
                             ("+ Key", make_key_press("E", 25, "")),
+                            ("+ Type", make_type_text("Hello", 15, "")),
                             ("+ Wait", make_wait(200, 10, "")),
                             (
                                 "+ Click",
@@ -5038,9 +5069,9 @@ impl KTapApp {
                             tag_name: format!("v{VERSION}"),
                             version: VERSION.to_string(),
                             name: full_version_label(),
-                            body: "Adjust playback speed from 0.25× to 4×, preview cycle timing, and keep your original steps intact.".to_string(),
+                            body: "Type text directly in macros, fixed live OS recording, faster polling, and shareable browser DSL playground links.".to_string(),
                             html_url: format!("https://github.com/efeartn/kTap/releases/tag/v{VERSION}"),
-                            published_at: "2026-12-13T00:00:00Z".to_string(),
+                            published_at: "2026-12-26T00:00:00Z".to_string(),
                             prerelease: false,
                             asset_name: Some("kTap-Windows-x64.exe".to_string()),
                             download_url: Some(format!("https://github.com/efeartn/kTap/releases/download/v{VERSION}/kTap-Windows-x64.exe")),

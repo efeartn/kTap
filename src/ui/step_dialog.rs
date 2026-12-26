@@ -26,6 +26,7 @@ fn action_type_label(t: ActionType) -> &'static str {
         ActionType::MouseScroll => "Mouse Scroll",
         ActionType::Wait => "Wait / Delay",
         ActionType::RepeatBlock => "Repeat Block",
+        ActionType::TypeText => "Type Text",
     }
 }
 
@@ -84,6 +85,8 @@ pub struct StepEditorState {
     pub repeat_dsl: String,
     pub initial_repeat_dsl: Option<String>,
     pub initial_repeat_subs: Vec<MacroAction>,
+    pub text: String,
+    pub char_delay_ms_str: String,
     pub capturing_key: bool,
     pub picking_xy_deadline: Option<Instant>,
     pick_xy_backup: Option<(String, String)>,
@@ -116,6 +119,8 @@ impl StepEditorState {
             repeat_dsl: "Press F -> Wait 120ms".to_string(),
             initial_repeat_dsl: None,
             initial_repeat_subs: Vec::new(),
+            text: "Hello".to_string(),
+            char_delay_ms_str: "15".to_string(),
             capturing_key: false,
             picking_xy_deadline: None,
             pick_xy_backup: None,
@@ -146,6 +151,10 @@ impl StepEditorState {
         s.scroll_dx_str = act.scroll_dx.to_string();
         s.scroll_dy_str = act.scroll_dy.to_string();
         s.repeat_count_str = act.repeat_count.to_string();
+        if act.action_type == ActionType::TypeText {
+            s.text = act.text.clone();
+            s.char_delay_ms_str = act.char_delay_ms.to_string();
+        }
         if act.action_type == ActionType::RepeatBlock {
             let dsl = format_actions_to_dsl(&act.sub_actions);
             s.repeat_dsl = dsl.clone();
@@ -264,6 +273,16 @@ impl StepEditorState {
                 } else {
                     act.sub_actions = parse_quick_expression(dsl_text)?;
                 }
+            }
+            ActionType::TypeText => {
+                act.text = self.text.clone();
+                let d = self.char_delay_ms_str.trim();
+                act.char_delay_ms = if d.is_empty() {
+                    15
+                } else {
+                    d.parse()
+                        .map_err(|_| "Per-character delay must be an integer (ms).".to_string())?
+                };
             }
         }
 
@@ -450,6 +469,7 @@ impl StepEditorState {
                                             ActionType::MouseScroll,
                                             ActionType::Wait,
                                             ActionType::RepeatBlock,
+                                            ActionType::TypeText,
                                         ] {
                                             if ui
                                                 .selectable_value(
@@ -725,6 +745,25 @@ impl StepEditorState {
                                         );
                                         ui.end_row();
                                     }
+                                    ActionType::TypeText => {
+                                        ui.label(RichText::new("Text to Type:").color(TEXT_SECONDARY));
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.text)
+                                                .desired_width(240.0)
+                                                .hint_text("e.g. hello@example.com or /unstuck"),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(
+                                            RichText::new("Delay / Char (ms):")
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.char_delay_ms_str)
+                                                .desired_width(110.0),
+                                        );
+                                        ui.end_row();
+                                    }
                                 }
                             });
 
@@ -752,6 +791,18 @@ impl StepEditorState {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(tip).size(11.0).color(TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                        } else if self.action_type == ActionType::TypeText {
+                            ui.add_space(6.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(
+                                        "Types up to 500 characters. Windows/macOS support full Unicode; Linux uses US-layout keystrokes.",
+                                    )
+                                    .size(11.0)
+                                    .color(TEXT_SECONDARY),
                                 )
                                 .wrap(),
                             );

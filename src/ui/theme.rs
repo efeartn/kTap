@@ -111,6 +111,11 @@ pub fn action_visual_style(action_type: ActionType) -> (Color32, Color32, Color3
             Color32::from_rgb(0xF4, 0x72, 0xB6),
             Color32::from_rgb(0xF4, 0x72, 0xB6),
         ),
+        ActionType::TypeText => (
+            Color32::from_rgb(0x11, 0x26, 0x2B),
+            Color32::from_rgb(0x22, 0xD3, 0xEE),
+            Color32::from_rgb(0x22, 0xD3, 0xEE),
+        ),
     }
 }
 

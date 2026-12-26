@@ -63,6 +63,8 @@ pub const ALLOWED_ACTION_KEYS: &[&str] = &[
     "jitter_ms",
     "repeat_count",
     "sub_actions",
+    "text",
+    "char_delay_ms",
 ];
 
 /// Raised when a profile or file violates kTap security constraints.
@@ -277,6 +279,11 @@ fn validate_action_dict_schema(
         }
         node_count = node_count.saturating_add(sub_nodes_total);
         (repeat_count as usize).saturating_mul(sub_ops_total.max(1))
+    } else if action_type == ActionType::TypeText.as_str() {
+        obj.get("text")
+            .and_then(Value::as_str)
+            .map(|s| s.chars().count().max(1))
+            .unwrap_or(1)
     } else {
         1
     };
@@ -369,6 +376,8 @@ pub fn validate_profile_complexity(
                 ops = ops.saturating_add(
                     (act.repeat_count.max(1) as usize).saturating_mul(c_ops.max(1)),
                 );
+            } else if act.action_type == ActionType::TypeText {
+                ops = ops.saturating_add(act.text.chars().count().max(1));
             } else {
                 ops = ops.saturating_add(1);
             }

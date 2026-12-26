@@ -136,9 +136,9 @@ impl MacroRecorder {
             }
             let all_mods_held = combo_vks[..combo_vks.len() - 1].iter().all(|&mod_vk| {
                 let family: &[u16] = match mod_vk {
-                    0x11 => &[0x11, 0xA3],
-                    0x10 => &[0x10, 0xA1],
-                    0x12 => &[0x12, 0xA5],
+                    0x11 => &[0x11, 0xA2, 0xA3],
+                    0x10 => &[0x10, 0xA0, 0xA1],
+                    0x12 => &[0x12, 0xA4, 0xA5],
                     0x5B => &[0x5B, 0x5C],
                     _ => &[mod_vk],
                 };
@@ -209,11 +209,21 @@ impl MacroRecorder {
         timestamp_s: Option<f64>,
         extra_info: usize,
     ) {
+        let now = timestamp_s.unwrap_or_else(|| self.start_ref.elapsed().as_secs_f64());
+        Self::feed_key_state(&self.state, vk_code, is_down, now, extra_info);
+    }
+
+    fn feed_key_state(
+        state: &Arc<Mutex<RecorderState>>,
+        vk_code: u16,
+        is_down: bool,
+        now: f64,
+        extra_info: usize,
+    ) {
         if extra_info == KTAP_EXTRA_INFO {
             return;
         }
-        let now = timestamp_s.unwrap_or_else(|| self.start_ref.elapsed().as_secs_f64());
-        let mut st = self.state.lock().expect("recorder lock");
+        let mut st = state.lock().expect("recorder lock");
         if !st.is_recording {
             return;
         }
@@ -288,11 +298,23 @@ impl MacroRecorder {
         timestamp_s: Option<f64>,
         extra_info: usize,
     ) {
+        let now = timestamp_s.unwrap_or_else(|| self.start_ref.elapsed().as_secs_f64());
+        Self::feed_mouse_state(&self.state, button, is_down, x, y, now, extra_info);
+    }
+
+    fn feed_mouse_state(
+        state: &Arc<Mutex<RecorderState>>,
+        button: MouseButton,
+        is_down: bool,
+        x: Option<i64>,
+        y: Option<i64>,
+        now: f64,
+        extra_info: usize,
+    ) {
         if extra_info == KTAP_EXTRA_INFO {
             return;
         }
-        let now = timestamp_s.unwrap_or_else(|| self.start_ref.elapsed().as_secs_f64());
-        let mut st = self.state.lock().expect("recorder lock");
+        let mut st = state.lock().expect("recorder lock");
         if !st.is_recording {
             return;
         }
@@ -427,7 +449,7 @@ impl MacroRecorder {
                 let is_down = curr_keys.get(&vk).copied().unwrap_or(false);
                 if is_down != prev_keys.get(&vk).copied().unwrap_or(false) {
                     prev_keys.insert(vk, is_down);
-                    Self::feed_key_static(&state, vk, is_down, now);
+                    Self::feed_key_state(&state, vk, is_down, now, 0);
                 }
             }
 
@@ -437,42 +459,57 @@ impl MacroRecorder {
                 if is_down != prev_mouse.get(&vk).copied().unwrap_or(false) {
                     prev_mouse.insert(vk, is_down);
                     let (cx, cy) = *cursor_pos.get_or_insert_with(platform_get_cursor_pos);
-                    Self::feed_mouse_static(&state, btn, is_down, Some(cx), Some(cy), now);
+                    Self::feed_mouse_state(&state, btn, is_down, Some(cx), Some(cy), now, 0);
                 }
             }
         }
-    }
-
-    fn feed_key_static(state: &Arc<Mutex<RecorderState>>, vk_code: u16, is_down: bool, now: f64) {
-        let tmp = MacroRecorder {
-            state: Arc::clone(state),
-            stop_cv: Arc::new(Condvar::new()),
-            poll_thread: Mutex::new(None),
-            start_ref: Instant::now(),
-        };
-        tmp.feed_key_event(vk_code, is_down, Some(now), 0);
-    }
-
-    fn feed_mouse_static(
-        state: &Arc<Mutex<RecorderState>>,
-        button: MouseButton,
-        is_down: bool,
-        x: Option<i64>,
-        y: Option<i64>,
-        now: f64,
-    ) {
-        let tmp = MacroRecorder {
-            state: Arc::clone(state),
-            stop_cv: Arc::new(Condvar::new()),
-            poll_thread: Mutex::new(None),
-            start_ref: Instant::now(),
-        };
-        tmp.feed_mouse_button_event(button, is_down, x, y, Some(now), 0);
     }
 }
 
 impl Drop for MacroRecorder {
     fn drop(&mut self) {
         let _ = self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poll_state_helpers_keep_recording_alive_across_multiple_events() {
+        let rec = MacroRecorder::default();
+        rec.start(false);
+
+        MacroRecorder::feed_key_state(&rec.state, 0x45, true, 0.010, 0);
+        assert!(rec.is_recording());
+        MacroRecorder::feed_key_state(&rec.state, 0x45, false, 0.045, 0);
+        assert!(rec.is_recording());
+        MacroRecorder::feed_mouse_state(
+            &rec.state,
+            MouseButton::Left,
+            true,
+            Some(10),
+            Some(20),
+            0.120,
+            0,
+        );
+        MacroRecorder::feed_mouse_state(
+            &rec.state,
+            MouseButton::Left,
+            false,
+            Some(10),
+            Some(20),
+            0.150,
+            0,
+        );
+
+        let recorded = rec.stop();
+        assert!(recorded
+            .iter()
+            .any(|a| a.action_type == ActionType::KeyPress && a.key == "E"));
+        assert!(recorded
+            .iter()
+            .any(|a| a.action_type == ActionType::MouseClick));
     }
 }

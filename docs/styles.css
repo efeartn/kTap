@@ -443,13 +443,19 @@ kbd {
 
 .pressed .keycap { transform: translateY(8px); }
 .demo-track { display: flex; padding: 22px 24px 4px; gap: 7px; }
-.demo-track span {
+.demo-track .demo-step {
   flex: 1;
-  color: var(--text-muted);
+  background: transparent;
+  border: 0;
   border-top: 3px solid #293746;
-  font-size: 12px;
-  padding-top: 8px;
+  color: var(--text-muted);
+  font: 500 12px var(--font-sans);
+  padding: 8px 0 0;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease;
 }
+.demo-track .demo-step:hover { color: var(--text-primary); border-color: #485869; }
 .demo-track .current { border-color: var(--accent); color: var(--accent); }
 .demo-foot .btn { padding: 10px 16px; min-width: 150px; }
 .btn:disabled { opacity: .55; cursor: default; }
@@ -544,7 +550,7 @@ kbd {
 
 #viewer::backdrop { background: #03070cde; }
 #viewer form { position: sticky; top: 0; text-align: right; margin-bottom: 8px; }
-#viewer img { max-width: none; width: clamp(900px, 92vw, 1550px); }
+#viewer img { max-width: 100%; width: min(92vw, 1550px); height: auto; }
 
 .workspace-stage {
   aspect-ratio: 1.5;

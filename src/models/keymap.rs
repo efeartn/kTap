@@ -661,6 +661,62 @@ pub fn egui_key_to_canonical(key: egui::Key) -> Option<&'static str> {
     }
 }
 
+/// Convert an ASCII printable character (plus `\n` and `\t`) to a US-layout `(KeyInfo, needs_shift)` pair.
+pub fn char_to_key_stroke(ch: char) -> Option<(KeyInfo, bool)> {
+    if ch.is_ascii_lowercase() {
+        let upper = ch.to_ascii_uppercase();
+        let mut buf = [0u8; 4];
+        let s = upper.encode_utf8(&mut buf);
+        return resolve_single_key(s).ok().map(|k| (k, false));
+    }
+    if ch.is_ascii_uppercase() || ch.is_ascii_digit() {
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        return resolve_single_key(s)
+            .ok()
+            .map(|k| (k, ch.is_ascii_uppercase()));
+    }
+    let (name, shift) = match ch {
+        ' ' => ("Space", false),
+        '\t' => ("Tab", false),
+        '\n' => ("Enter", false),
+        '-' => ("Minus", false),
+        '_' => ("Minus", true),
+        '=' => ("Equals", false),
+        '+' => ("Equals", true),
+        '[' => ("LeftBracket", false),
+        '{' => ("LeftBracket", true),
+        ']' => ("RightBracket", false),
+        '}' => ("RightBracket", true),
+        '\\' => ("Backslash", false),
+        '|' => ("Backslash", true),
+        ';' => ("Semicolon", false),
+        ':' => ("Semicolon", true),
+        '\'' => ("Quote", false),
+        '"' => ("Quote", true),
+        ',' => ("Comma", false),
+        '<' => ("Comma", true),
+        '.' => ("Period", false),
+        '>' => ("Period", true),
+        '/' => ("Slash", false),
+        '?' => ("Slash", true),
+        '`' => ("Grave", false),
+        '~' => ("Grave", true),
+        '!' => ("1", true),
+        '@' => ("2", true),
+        '#' => ("3", true),
+        '$' => ("4", true),
+        '%' => ("5", true),
+        '^' => ("6", true),
+        '&' => ("7", true),
+        '*' => ("8", true),
+        '(' => ("9", true),
+        ')' => ("0", true),
+        _ => return None,
+    };
+    resolve_single_key(name).ok().map(|k| (k, shift))
+}
+
 /// Build a canonical key or modifier+key combo from an `egui::Key` and active modifiers.
 pub fn format_egui_key_combo(key: egui::Key, modifiers: egui::Modifiers) -> Option<String> {
     let canonical = egui_key_to_canonical(key)?;

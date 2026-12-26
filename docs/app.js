@@ -2,7 +2,8 @@
   'use strict';
 
   var LATEST_DOWNLOAD_BASE = 'https://github.com/efeartn/kTap/releases/latest/download/';
-  var CURRENT_VERSION = document.getElementById('nav-version').textContent;
+  var navVersionEl = document.getElementById('nav-version');
+  var CURRENT_VERSION = navVersionEl ? navVersionEl.textContent : 'v1.3.0';
 
   /* ------------------------------------------------------------------ *
    * 1. OS Auto-Detection & Hero CTA
@@ -212,7 +213,7 @@
       var large = viewer.querySelector('img');
       large.src = img.src;
       large.alt = img.alt;
-      large.style.width = stage.classList.contains('is-hud') ? '550px' : '';
+      large.style.width = stage.classList.contains('is-hud') ? 'min(550px, 90vw)' : '';
       viewer.showModal();
     });
     viewer.addEventListener('click', function (event) {
@@ -256,7 +257,8 @@
     MOVE: { bg: '#102436', fg: '#60A5FA', stripe: '#60A5FA' },
     SCROLL: { bg: '#1E1A36', fg: '#A78BFA', stripe: '#A78BFA' },
     WAIT: { bg: '#271F0E', fg: '#FBBF24', stripe: '#FBBF24' },
-    REPEAT: { bg: '#2C1625', fg: '#F472B6', stripe: '#F472B6' }
+    REPEAT: { bg: '#2C1625', fg: '#F472B6', stripe: '#F472B6' },
+    TYPE: { bg: '#11262B', fg: '#22D3EE', stripe: '#22D3EE' }
   };
 
   function initDslPlayground() {
@@ -267,11 +269,25 @@
     var cliTextEl = document.getElementById('dsl-cli-text');
     var runBtn = document.getElementById('dsl-run-btn');
     var copyCliBtn = document.getElementById('dsl-copy-cli');
+    var shareBtn = document.getElementById('dsl-share-link');
     var speed = document.getElementById('dsl-speed');
     var rate = document.getElementById('dsl-rate');
     var templateBtns = document.querySelectorAll('.chip-btn[data-dsl]');
     if (!input || !stepsEl || !errorEl || !summaryEl || !cliTextEl || !runBtn || !copyCliBtn) {
       return;
+    }
+
+    // Hydrate shareable ?dsl=...&speed=... query parameters on load
+    if (window.URLSearchParams) {
+      var params = new URLSearchParams(window.location.search);
+      var sharedDsl = params.get('dsl');
+      var sharedSpeed = parseFloat(params.get('speed') || '');
+      if (sharedDsl && sharedDsl.length <= 4096) {
+        input.value = sharedDsl;
+      }
+      if (!isNaN(sharedSpeed) && sharedSpeed >= 0.25 && sharedSpeed <= 4.0) {
+        speed.value = String(Math.round(sharedSpeed * 20) / 20);
+      }
     }
 
     var simTimer = null;
@@ -308,12 +324,16 @@
         var parsed = window.parseKTapExpression(expr);
         currentSteps = parsed.steps;
         input.setAttribute('aria-invalid', 'false');
-        if (/["$\\`]/.test(expr)) {
-          cliTextEl.textContent = 'Use named keys such as Grave and Backslash to copy a command.';
-        } else {
+        if (!/["$\\`]/.test(expr)) {
           cliTextEl.textContent = 'ktap --expr "' + expr + '" --repeat 3' +
             (multiplier === 1 ? '' : ' --speed ' + multiplier) + ' --dry-run';
           copyCliBtn.disabled = false;
+        } else if (!/[']/.test(expr)) {
+          cliTextEl.textContent = "ktap --expr '" + expr + "' --repeat 3" +
+            (multiplier === 1 ? '' : ' --speed ' + multiplier) + ' --dry-run';
+          copyCliBtn.disabled = false;
+        } else {
+          cliTextEl.textContent = 'Use named keys such as Grave and Backslash to copy a command.';
         }
         errorEl.hidden = true;
         errorEl.textContent = '';
@@ -420,6 +440,18 @@
       copyTextWithFeedback(cliTextEl.textContent || '', copyCliBtn, 'Copy CLI');
     });
 
+    if (shareBtn) {
+      shareBtn.addEventListener('click', function () {
+        var multiplier = Number(speed.value);
+        var q = '?dsl=' + encodeURIComponent(input.value);
+        if (multiplier !== 1) {
+          q += '&speed=' + encodeURIComponent(String(multiplier));
+        }
+        var shareUrl = window.location.origin + window.location.pathname + q + '#dsl';
+        copyTextWithFeedback(shareUrl, shareBtn, 'Share Link');
+      });
+    }
+
     renderDsl();
   }
 
@@ -483,12 +515,19 @@
   function initDemo() {
     var play = document.getElementById('demo-play');
     var stage = document.querySelector('.key-stage');
-    var labels = document.querySelectorAll('.demo-track span');
+    var labels = document.querySelectorAll('.demo-track .demo-step');
     var status = document.getElementById('demo-state');
+    if (!play || !stage || !status || !labels.length) {
+      return;
+    }
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var chords = [['Ctrl', 'C'], ['Alt', 'Tab'], ['Ctrl', 'V']];
-    var timer;
+    var timer = null;
     function show(index) {
-      labels.forEach(function (label, i) { label.classList.toggle('current', i === index); });
+      labels.forEach(function (label, i) {
+        label.classList.toggle('current', i === index);
+        label.setAttribute('aria-pressed', i === index ? 'true' : 'false');
+      });
       document.getElementById('key-mod').textContent = chords[index][0];
       document.getElementById('key-main').textContent = chords[index][1];
     }
@@ -496,23 +535,38 @@
       clearTimeout(timer);
       timer = null;
       stage.classList.remove('pressed');
-      play.textContent = '▶  Play preview';
-      status.textContent = 'Ctrl+C → Alt+Tab → Ctrl+V';
+      play.textContent = '\u25b6  Play preview';
+      status.textContent = 'Ctrl+C \u2192 Alt+Tab \u2192 Ctrl+V';
       show(0);
     }
     function advance(index) {
       if (index === chords.length) return reset();
       show(index);
-      status.textContent = (index + 1) + ' / 3 · ' + labels[index].textContent;
-      stage.classList.add('pressed');
+      status.textContent = (index + 1) + ' / 3 \u00b7 ' + labels[index].textContent;
+      if (!reduceMotion) {
+        stage.classList.add('pressed');
+      }
       timer = setTimeout(function () {
         stage.classList.remove('pressed');
-        timer = setTimeout(function () { advance(index + 1); }, 390);
-      }, 610);
+        timer = setTimeout(function () { advance(index + 1); }, reduceMotion ? 260 : 390);
+      }, reduceMotion ? 320 : 610);
     }
+    labels.forEach(function (label, index) {
+      label.addEventListener('click', function () {
+        clearTimeout(timer);
+        timer = null;
+        play.textContent = '\u25b6  Play preview';
+        show(index);
+        status.textContent = (index + 1) + ' / 3 \u00b7 ' + label.textContent + ' (' + chords[index][0] + '+' + chords[index][1] + ')';
+        if (!reduceMotion) {
+          stage.classList.add('pressed');
+          setTimeout(function () { stage.classList.remove('pressed'); }, 180);
+        }
+      });
+    });
     play.addEventListener('click', function () {
       if (timer) return reset();
-      play.textContent = '■  Stop preview';
+      play.textContent = '\u25a0  Stop preview';
       advance(0);
     });
   }

@@ -221,6 +221,11 @@ impl MacroProfile {
                                 .saturating_mul(sum_waits(&item.sub_actions)),
                         );
                     }
+                    ActionType::TypeText => {
+                        let chars = item.text.chars().count() as i64;
+                        total =
+                            total.saturating_add(chars.saturating_mul(item.char_delay_ms.max(0)));
+                    }
                     _ => {}
                 }
             }

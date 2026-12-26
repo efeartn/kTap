@@ -40,7 +40,7 @@
       <a class="brand" href="#top" aria-label="kTap home">
         <img src="favicon.png" alt="" width="24" height="24" />
         <span class="brand-name">kTap</span>
-        <span class="version-pill" id="nav-version">v1.2.0</span>
+        <span class="version-pill" id="nav-version">v1.3.0</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary navigation">
@@ -100,7 +100,7 @@
                   </svg>
                   <span id="hero-download-label">Choose a download</span>
                 </a>
-                <span class="cta-meta" id="hero-download-meta">v1.2.0 &middot; Free for desktop</span>
+                <span class="cta-meta" id="hero-download-meta">v1.3.0 &middot; Free for desktop</span>
               </div>
 
               <a class="btn btn-secondary btn-lg" href="#dsl">Try in browser <span aria-hidden="true">↓</span></a>
@@ -117,8 +117,10 @@
             <div class="key-stage" aria-hidden="true">
               <div class="keycap" id="key-mod">Ctrl</div><span>+</span><div class="keycap accent-key" id="key-main">C</div>
             </div>
-            <div class="demo-track" aria-hidden="true">
-              <span class="current">Copy</span><span>Switch apps</span><span>Paste</span>
+            <div class="demo-track" role="group" aria-label="Preview macro steps">
+              <button class="demo-step current" type="button" aria-pressed="true">Copy</button>
+              <button class="demo-step" type="button" aria-pressed="false">Switch apps</button>
+              <button class="demo-step" type="button" aria-pressed="false">Paste</button>
             </div>
             <div class="demo-foot">
               <button class="btn btn-primary" id="demo-play" type="button">▶ &nbsp; Play preview</button>
@@ -224,6 +226,7 @@
               <button class="chip-btn" type="button" data-dsl="Press Ctrl+C -> Wait 80ms -> Press Alt+Tab -> Wait 150ms -> Press Ctrl+V">Copy &amp; Paste</button>
               <button class="chip-btn" type="button" data-dsl="Repeat 3 { Press F -> Wait 120ms ±15ms } -> Click Right at (640, 480)">3&times; Repeat</button>
               <button class="chip-btn" type="button" data-dsl="Move (+120, -40) rel -> Scroll -3 -> Wait 140ms ±10ms -> DoubleClick Left">Scroll &amp; Click</button>
+              <button class="chip-btn" type="button" data-dsl='Type "Hello, kTap!" (delay 20ms) -> Press Enter'>Type Text</button>
             </div>
           </div>
 
@@ -253,6 +256,7 @@
                 <span>Preview steps</span>
               </button>
               <button class="btn btn-secondary btn-sm" id="dsl-copy-cli" type="button">Copy CLI</button>
+              <button class="btn btn-secondary btn-sm" id="dsl-share-link" type="button">Share Link</button>
             </div>
           </div>
 
@@ -422,7 +426,7 @@
       <div class="container">
         <div class="section-head">
           <p class="section-kicker">Releases</p>
-          <h2>Download kTap <span class="muted-ver" id="download-version">v1.2.0</span></h2>
+          <h2>Download kTap <span class="muted-ver" id="download-version">v1.3.0</span></h2>
           <p class="section-sub">Choose a build for your desktop. Each download includes a separate SHA-256 checksum.</p>
         </div>
 

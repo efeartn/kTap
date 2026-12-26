@@ -9,8 +9,27 @@ const docs = path.join(__dirname, '..', 'docs');
 const html = readFileSync(path.join(docs, 'index.html'), 'utf8');
 
 test('every sample produces its expected nominal duration', () => {
-  const templates = Array.from(html.matchAll(/data-dsl="([^"]+)"/g), match => match[1]);
-  assert.deepEqual(templates.map(sample => parse(sample).totalMs), [375, 305, 460, 230]);
+  const templates = Array.from(
+    html.matchAll(/data-dsl=(?:"([^"]+)"|'([^']+)')/g),
+    match => match[1] ?? match[2]
+  );
+  assert.deepEqual(templates.map(sample => parse(sample).totalMs), [375, 305, 460, 230, 265]);
+});
+
+test('Type text supports quoted arrows, escapes, and validates limits', () => {
+  const parsed = parse('Type "a -> b\\n\\"ok\\"" (delay 20ms) -> Press Enter');
+  assert.equal(parsed.steps.length, 2);
+  assert.equal(parsed.steps[0].kind, 'TYPE');
+  assert.equal(parsed.steps[0].ops, 11);
+  assert.equal(parsed.totalMs, 245);
+  assert.equal(parse('Type "Hello"').totalMs, 75);
+  for (const expression of [
+    'Type ""',
+    'Type "unterminated',
+    'Type "bad\\x"',
+    'Type "ok" (delay 5001ms)',
+    `Type "${'a'.repeat(501)}"`
+  ]) assert.throws(() => parse(expression), Error, expression);
 });
 
 test('key shorthand, click variants and nested timing match kTap', () => {

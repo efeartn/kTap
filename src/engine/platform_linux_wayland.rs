@@ -6,7 +6,6 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::AsRawFd;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -358,7 +357,7 @@ impl Drop for UinputDevice {
     }
 }
 
-fn discover_evdev_devices() -> Vec<PathBuf> {
+fn discover_evdev_devices() -> Vec<CString> {
     let mut paths = Vec::new();
     let Ok(entries) = std::fs::read_dir("/dev/input") else {
         return paths;
@@ -393,7 +392,7 @@ fn discover_evdev_devices() -> Vec<PathBuf> {
                     && (ev_bits[0] & (1 << EV_KEY)) != 0;
                 libc::close(fd);
                 if has_keys {
-                    paths.push(path);
+                    paths.push(cpath);
                 }
             }
         }
@@ -411,7 +410,7 @@ struct WaylandState {
     screen_h: i64,
     cursor_x: i64,
     cursor_y: i64,
-    cached_evdev: Vec<PathBuf>,
+    cached_evdev: Vec<CString>,
     last_evdev_scan: Option<Instant>,
 }
 
@@ -462,7 +461,7 @@ impl LinuxWaylandUinputBackend {
         self.state.lock().expect("wayland lock").dev.is_some()
     }
 
-    fn evdev_devices_cached(&self) -> Vec<PathBuf> {
+    fn evdev_devices_cached(&self) -> Vec<CString> {
         let mut st = self.state.lock().expect("wayland lock");
         let stale = st
             .last_evdev_scan
@@ -501,21 +500,19 @@ impl LinuxWaylandUinputBackend {
         }
 
         let mut aggregated_bits = [0u8; 96];
-        for path in devices {
-            if let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) {
-                unsafe {
-                    let fd = libc::open(cpath.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK);
-                    if fd < 0 {
-                        continue;
-                    }
-                    let mut buf = [0u8; 96];
-                    if libc::ioctl(fd, EVIOCGKEY_96, buf.as_mut_ptr()) >= 0 {
-                        for (dst, src) in aggregated_bits.iter_mut().zip(buf.iter()) {
-                            *dst |= *src;
-                        }
-                    }
-                    libc::close(fd);
+        for cpath in devices {
+            unsafe {
+                let fd = libc::open(cpath.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK);
+                if fd < 0 {
+                    continue;
                 }
+                let mut buf = [0u8; 96];
+                if libc::ioctl(fd, EVIOCGKEY_96, buf.as_mut_ptr()) >= 0 {
+                    for (dst, src) in aggregated_bits.iter_mut().zip(buf.iter()) {
+                        *dst |= *src;
+                    }
+                }
+                libc::close(fd);
             }
         }
 

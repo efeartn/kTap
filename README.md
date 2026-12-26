@@ -35,6 +35,7 @@ Most macro tools force a bad trade-off: sketchy closed-source auto-clickers with
 
 - **Simple Mode & Studio Mode** — Start repeating any key or combo in seconds with `25ms–500ms` speed presets and optional timing variance (10%, capped at ±15 ms), or switch to Studio Mode for a full multi-step timeline, filters, and batch editing.
 - **Record Live Input, Then Edit Freely (`F7`)** — Capture physical keyboard and mouse actions into clean, editable step cards (with automatic tap coalescing), or type one-line automation chains directly in the DSL bar.
+- **Type Text Action (`Type "..."`)** — Automate form filling, QA inputs, and chat commands with per-character delay control, full Unicode on Windows/macOS, and US-layout keystrokes on Linux.
 - **Auto-Pause on Alt-Tab (`Target Lock`) & Preset Hotkeys** — Pick any target window in 3 seconds so macros automatically pause and release keys if you switch apps, and bind global hotkeys to switch presets on the fly.
 - **Instant Panic Stop (`F12`) — No Stuck Keys** — Stop any running macro immediately (even mid-wait); `EmergencyInputSanitizer` releases every held modifier and mouse button in reverse order so `Shift` or `Ctrl` never stays stuck down.
 - **Tiny Native App, Zero Bloat** — Compiled directly to native machine code with Rust (`eframe` / `egui` + `glow`). No Electron or WebView overhead, no Python runtime, no ads, and no telemetry.
@@ -190,6 +191,7 @@ Press Ctrl+C -> Wait 80ms -> Press Alt+Tab -> Wait 150ms -> Press Ctrl+V
 | **Key Tap** | `Press E` • `Press Space` • `Press 1 (hold 40ms)` | Presses and releases a key with configurable hold time |
 | **Modifier Combo** | `Press Ctrl+Shift+E` • `Press Alt+F` | Holds modifiers in order, taps primary key, releases in reverse |
 | **Key Hold / Release** | `KeyDown Shift` • `KeyUp Shift` | Explicit key state transitions (auto-sanitized on stop) |
+| **Type Text** | `Type "hello@example.com"` • `Type "hi" (delay 20ms)` | Types text strings (up to 500 chars) with configurable per-character delay |
 | **Mouse Click** | `Click` • `Click Right` • `DoubleClick Left at (640, 480) (hold 40ms)` | Single, double, down, or up click at live cursor or fixed `(X, Y)` |
 | **Mouse Move** | `Move (500, 500)` • `Move (+120, -40) rel` | Absolute screen coordinates or relative pixel delta |
 | **Mouse Scroll** | `Scroll -3` • `Scroll +5` | Vertical (`+Up` / `-Down`) mouse wheel scrolling |

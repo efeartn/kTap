@@ -29,6 +29,23 @@ pub trait InputBackend: Send + Sync {
     fn move_cursor(&self, x: i64, y: i64, relative: bool);
     fn scroll(&self, dx: i64, dy: i64);
     fn get_cursor_pos(&self) -> (i64, i64);
+    fn type_char(&self, ch: char) {
+        if let Some((key, shift)) = crate::models::keymap::char_to_key_stroke(ch) {
+            let shift_key = if shift {
+                crate::models::keymap::resolve_single_key("Shift").ok()
+            } else {
+                None
+            };
+            if let Some(sk) = shift_key {
+                self.key_down(sk);
+            }
+            self.key_down(key);
+            self.key_up(key);
+            if let Some(sk) = shift_key {
+                self.key_up(sk);
+            }
+        }
+    }
     fn close(&self) {}
 }
 
@@ -189,5 +206,17 @@ impl InputBackend for DryRunBackend {
     fn get_cursor_pos(&self) -> (i64, i64) {
         let st = self.state.lock().expect("dry-run lock");
         (st.cursor_x, st.cursor_y)
+    }
+
+    fn type_char(&self, ch: char) {
+        let mut st = self.state.lock().expect("dry-run lock");
+        st.events.push(DispatchedEvent {
+            kind: "type_char",
+            target: ch.to_string(),
+            x: None,
+            y: None,
+            dx: 0,
+            dy: 0,
+        });
     }
 }

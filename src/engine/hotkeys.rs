@@ -1,6 +1,6 @@
 //! Global hotkey listener with adaptive polling and instant Panic Kill-Switch detection.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -15,6 +15,7 @@ struct BindingEntry {
     keys: Vec<KeyInfo>,
     callback: HotkeyCallback,
     was_active: bool,
+    pressed_now: bool,
 }
 
 struct HotkeyState {
@@ -83,6 +84,7 @@ impl GlobalHotkeyManager {
                 keys,
                 callback: Arc::new(callback),
                 was_active: false,
+                pressed_now: false,
             },
         );
         Ok(())
@@ -196,11 +198,14 @@ impl GlobalHotkeyManager {
     {
         let callbacks_to_fire: Vec<HotkeyCallback> = {
             let mut st = state.lock().expect("hotkey lock");
-            let mut max_len_by_primary: HashMap<u16, usize> = HashMap::new();
-            let mut pressed_names: HashSet<String> = HashSet::new();
+            let mut max_stack: [(u16, usize); 8] = [(0, 0); 8];
+            let mut max_stack_len = 0usize;
+            let mut max_overflow: Vec<(u16, usize)> = Vec::new();
+            let mut pressed_any = false;
 
-            for (name, entry) in &st.bindings {
+            for entry in st.bindings.values_mut() {
                 if entry.vks.is_empty() {
+                    entry.pressed_now = false;
                     continue;
                 }
                 let primary_vk = entry.vks[entry.vks.len() - 1];
@@ -213,26 +218,46 @@ impl GlobalHotkeyManager {
                         }
                     }
                 }
+                entry.pressed_now = all_pressed;
                 if all_pressed {
+                    pressed_any = true;
                     let len = entry.vks.len();
-                    max_len_by_primary
-                        .entry(primary_vk)
-                        .and_modify(|m| *m = (*m).max(len))
-                        .or_insert(len);
-                    pressed_names.insert(name.clone());
+                    if let Some((_, cur)) = max_stack[..max_stack_len]
+                        .iter_mut()
+                        .find(|(vk, _)| *vk == primary_vk)
+                    {
+                        *cur = (*cur).max(len);
+                    } else if max_stack_len < max_stack.len() {
+                        max_stack[max_stack_len] = (primary_vk, len);
+                        max_stack_len += 1;
+                    } else if let Some((_, cur)) =
+                        max_overflow.iter_mut().find(|(vk, _)| *vk == primary_vk)
+                    {
+                        *cur = (*cur).max(len);
+                    } else {
+                        max_overflow.push((primary_vk, len));
+                    }
+                } else {
+                    entry.was_active = false;
                 }
+            }
+
+            if !pressed_any {
+                return 0;
             }
 
             let mut to_fire = Vec::new();
             for (name, entry) in st.bindings.iter_mut() {
-                if !pressed_names.contains(name.as_str()) {
-                    if entry.was_active {
-                        entry.was_active = false;
-                    }
+                if !entry.pressed_now {
                     continue;
                 }
                 let primary_vk = entry.vks[entry.vks.len() - 1];
-                let max_len = max_len_by_primary.get(&primary_vk).copied().unwrap_or(1);
+                let max_len = max_stack[..max_stack_len]
+                    .iter()
+                    .find(|(vk, _)| *vk == primary_vk)
+                    .or_else(|| max_overflow.iter().find(|(vk, _)| *vk == primary_vk))
+                    .map(|&(_, len)| len)
+                    .unwrap_or(1);
                 let suppressed = name != "panic" && max_len > 1 && entry.vks.len() < max_len;
                 if !entry.was_active {
                     entry.was_active = true;

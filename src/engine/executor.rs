@@ -44,10 +44,14 @@ pub fn window_title_matches(target: &str, active_title: Option<&str>) -> bool {
     if needle.is_empty() {
         return true;
     }
+    window_title_matches_lower(&needle.to_lowercase(), active_title)
+}
+
+fn window_title_matches_lower(needle_lower: &str, active_title: Option<&str>) -> bool {
     let Some(title) = active_title else {
         return false;
     };
-    title.to_lowercase().contains(&needle.to_lowercase())
+    title.to_lowercase().contains(needle_lower)
 }
 
 /// Snapshot of live execution metrics.
@@ -129,6 +133,10 @@ enum CompiledKind {
     RepeatBlock {
         repeat_count: i64,
         sub_steps: Vec<CompiledStep>,
+    },
+    TypeText {
+        text: String,
+        char_delay_ms: i64,
     },
 }
 
@@ -379,6 +387,10 @@ impl MacroExecutor {
                     repeat_count: action.repeat_count,
                     sub_steps: Self::compile_actions(&action.sub_actions)?,
                 },
+                ActionType::TypeText => CompiledKind::TypeText {
+                    text: action.text.clone(),
+                    char_delay_ms: action.char_delay_ms,
+                },
             };
             out.push(CompiledStep {
                 id: action.id.clone(),
@@ -394,6 +406,12 @@ impl MacroExecutor {
             if compiled_actions.is_empty() {
                 return Ok(());
             }
+            let target_lower = profile
+                .target_window
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_lowercase);
 
             let mut cycle_index: i64 = 0;
             loop {
@@ -417,12 +435,18 @@ impl MacroExecutor {
                 }
 
                 let cycle_start = Instant::now();
-                if let Some(ref tw) = profile.target_window {
-                    if !Self::wait_for_target_window(&ctrl, &cv, tw) {
+                if let Some(ref tw_lower) = target_lower {
+                    if !Self::wait_for_target_window(&ctrl, &cv, tw_lower) {
                         break;
                     }
                 }
-                Self::execute_action_list(&ctrl, &cv, &compiled_actions, &profile)?;
+                Self::execute_action_list(
+                    &ctrl,
+                    &cv,
+                    &compiled_actions,
+                    &profile,
+                    target_lower.as_deref(),
+                )?;
 
                 let has_more_cycles = {
                     let mut st = ctrl.lock().expect("executor lock");
@@ -488,10 +512,11 @@ impl MacroExecutor {
         cv: &Arc<Condvar>,
         actions: &[CompiledStep],
         profile: &MacroProfile,
+        target_lower: Option<&str>,
     ) -> Result<(), String> {
         for action in actions {
-            if let Some(ref tw) = profile.target_window {
-                if !Self::wait_for_target_window(ctrl, cv, tw) {
+            if let Some(tw_lower) = target_lower {
+                if !Self::wait_for_target_window(ctrl, cv, tw_lower) {
                     return Ok(());
                 }
             }
@@ -511,7 +536,7 @@ impl MacroExecutor {
                 }
                 st.telemetry.current_action_id = Some(action.id.clone());
             }
-            Self::execute_single_action(ctrl, cv, &action.kind, profile)?;
+            Self::execute_single_action(ctrl, cv, &action.kind, profile, target_lower)?;
         }
         Ok(())
     }
@@ -521,12 +546,13 @@ impl MacroExecutor {
         cv: &Arc<Condvar>,
         action: &CompiledKind,
         profile: &MacroProfile,
+        target_lower: Option<&str>,
     ) -> Result<(), String> {
         match action {
             CompiledKind::KeyPress { keys, hold_ms } => {
                 for &k in keys {
                     if ctrl.lock().expect("executor lock").stop_requested {
-                        return Ok(());
+                        break;
                     }
                     Self::safe_key_down(ctrl, k);
                 }
@@ -534,7 +560,7 @@ impl MacroExecutor {
                     Self::interruptible_wait(ctrl, cv, *hold_ms, 0);
                 }
                 for &k in keys.iter().rev() {
-                    Self::safe_key_up(ctrl, k);
+                    Self::safe_release_if_held_key(ctrl, k);
                 }
                 Self::increment_actions(ctrl);
             }
@@ -564,7 +590,7 @@ impl MacroExecutor {
                         if *hold_ms > 0 {
                             Self::interruptible_wait(ctrl, cv, *hold_ms, 0);
                         }
-                        Self::safe_mouse_up(ctrl, btn);
+                        Self::safe_release_if_held_mouse(ctrl, btn);
                     }
                     ClickType::Double => {
                         for idx in 0..2 {
@@ -575,7 +601,7 @@ impl MacroExecutor {
                             if *hold_ms > 0 {
                                 Self::interruptible_wait(ctrl, cv, *hold_ms, 0);
                             }
-                            Self::safe_mouse_up(ctrl, btn);
+                            Self::safe_release_if_held_mouse(ctrl, btn);
                             if idx == 0 && !ctrl.lock().expect("executor lock").stop_requested {
                                 Self::interruptible_wait(ctrl, cv, 40, 0);
                             }
@@ -610,8 +636,33 @@ impl MacroExecutor {
                     if ctrl.lock().expect("executor lock").stop_requested {
                         break;
                     }
-                    Self::execute_action_list(ctrl, cv, sub_steps, profile)?;
+                    Self::execute_action_list(ctrl, cv, sub_steps, profile, target_lower)?;
                 }
+            }
+            CompiledKind::TypeText {
+                text,
+                char_delay_ms,
+            } => {
+                let mut chars = text.chars().peekable();
+                while let Some(ch) = chars.next() {
+                    if let Some(tw_lower) = target_lower {
+                        if !Self::wait_for_target_window(ctrl, cv, tw_lower) {
+                            return Ok(());
+                        }
+                    }
+                    let backend = {
+                        let st = ctrl.lock().expect("executor lock");
+                        if st.stop_requested {
+                            return Ok(());
+                        }
+                        Arc::clone(&st.backend)
+                    };
+                    backend.type_char(ch);
+                    if *char_delay_ms > 0 && chars.peek().is_some() {
+                        Self::interruptible_wait(ctrl, cv, *char_delay_ms, 0);
+                    }
+                }
+                Self::increment_actions(ctrl);
             }
         }
         Ok(())
@@ -642,6 +693,18 @@ impl MacroExecutor {
         backend.key_up(key);
     }
 
+    fn safe_release_if_held_key(ctrl: &Arc<Mutex<SharedControl>>, key: KeyInfo) {
+        let backend = {
+            let mut st = ctrl.lock().expect("executor lock");
+            if st.held_keys.remove(&key.vk_code).is_none() {
+                return;
+            }
+            st.held_key_order.retain(|k| k.vk_code != key.vk_code);
+            Arc::clone(&st.backend)
+        };
+        backend.key_up(key);
+    }
+
     fn safe_mouse_down(ctrl: &Arc<Mutex<SharedControl>>, button: MouseButton) {
         let backend = {
             let mut st = ctrl.lock().expect("executor lock");
@@ -658,6 +721,17 @@ impl MacroExecutor {
         let backend = {
             let mut st = ctrl.lock().expect("executor lock");
             st.held_buttons.remove(&button);
+            Arc::clone(&st.backend)
+        };
+        backend.mouse_up(button);
+    }
+
+    fn safe_release_if_held_mouse(ctrl: &Arc<Mutex<SharedControl>>, button: MouseButton) {
+        let backend = {
+            let mut st = ctrl.lock().expect("executor lock");
+            if !st.held_buttons.remove(&button) {
+                return;
+            }
             Arc::clone(&st.backend)
         };
         backend.mouse_up(button);
@@ -743,12 +817,8 @@ impl MacroExecutor {
     fn wait_for_target_window(
         ctrl: &Arc<Mutex<SharedControl>>,
         cv: &Arc<Condvar>,
-        target: &str,
+        needle_lower: &str,
     ) -> bool {
-        let needle = target.trim();
-        if needle.is_empty() {
-            return true;
-        }
         let provider = {
             let st = ctrl.lock().expect("executor lock");
             if st.stop_requested {
@@ -757,7 +827,7 @@ impl MacroExecutor {
             Arc::clone(&st.window_title_provider)
         };
         let active = provider();
-        if window_title_matches(needle, active.as_deref()) {
+        if window_title_matches_lower(needle_lower, active.as_deref()) {
             let mut st = ctrl.lock().expect("executor lock");
             if st.stop_requested {
                 return false;
@@ -810,7 +880,7 @@ impl MacroExecutor {
                 }
             }
             let active = provider();
-            if window_title_matches(needle, active.as_deref()) {
+            if window_title_matches_lower(needle_lower, active.as_deref()) {
                 let mut st = ctrl.lock().expect("executor lock");
                 if st.stop_requested {
                     return false;

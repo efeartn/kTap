@@ -64,6 +64,11 @@ extern "C" {
     ) -> *mut c_void;
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+    fn CGEventKeyboardSetUnicodeString(
+        event: *mut c_void,
+        string_length: usize,
+        unicode_string: *const u16,
+    );
     fn CGEventPost(tap: u32, event: *mut c_void);
     fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
     fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
@@ -526,5 +531,37 @@ impl InputBackend for MacOSInputBackend {
 
     fn get_cursor_pos(&self) -> (i64, i64) {
         get_system_cursor_pos()
+    }
+
+    fn type_char(&self, ch: char) {
+        if ch == '\n' {
+            if let Ok(key) = crate::models::keymap::resolve_single_key("Enter") {
+                self.key_down(key);
+                self.key_up(key);
+            }
+            return;
+        }
+        if ch == '\t' {
+            if let Ok(key) = crate::models::keymap::resolve_single_key("Tab") {
+                self.key_down(key);
+                self.key_up(key);
+            }
+            return;
+        }
+        let mut units = [0u16; 2];
+        let encoded = ch.encode_utf16(&mut units);
+        let _st = self.state.lock().expect("mac state");
+        unsafe {
+            let down = CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
+            if !down.is_null() {
+                CGEventKeyboardSetUnicodeString(down, encoded.len(), encoded.as_ptr());
+                self.post_and_release(down);
+            }
+            let up = CGEventCreateKeyboardEvent(std::ptr::null(), 0, false);
+            if !up.is_null() {
+                CGEventKeyboardSetUnicodeString(up, encoded.len(), encoded.as_ptr());
+                self.post_and_release(up);
+            }
+        }
     }
 }

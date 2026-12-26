@@ -40,13 +40,40 @@
     return keys.join('+');
   }
 
-  function checkCoordinates(x, y) {
-    if ([x, y].some(function (value) { return value < -32768 || value > 32767; })) {
-      throw new Error('Coordinates must be between -32768 and 32767.');
+  var MAX_TOTAL_STEPS = 5000;
+  var MAX_EXPANDED_OPS_PER_CYCLE = 100000;
+
+  function checkCoordinates(rawX, rawY) {
+    var x = Number(rawX);
+    var y = Number(rawY);
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < -32768 || x > 32767 || y < -32768 || y > 32767) {
+      throw new Error('Coordinates must be integers between -32768 and 32767.');
     }
   }
 
+  function unescapeDslString(raw) {
+    var out = '';
+    for (var i = 0; i < raw.length; i++) {
+      var ch = raw.charAt(i);
+      if (ch !== '\\') {
+        out += ch;
+        continue;
+      }
+      if (i + 1 >= raw.length) {
+        throw new Error('Trailing backslash in Type string.');
+      }
+      var next = raw.charAt(++i);
+      if (next === '"') out += '"';
+      else if (next === '\\') out += '\\';
+      else if (next === 'n') out += '\n';
+      else if (next === 't') out += '\t';
+      else throw new Error("Unsupported escape sequence '\\" + next + "' in Type string.");
+    }
+    return out;
+  }
+
   var RE_WAIT = /^(?:wait|sleep|delay|pause)?\s*(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds|milliseconds)?(?:\s*(?:\+-|\u00b1|~)\s*(\d+)\s*(?:ms)?)?$/i;
+  var RE_TYPE = /^(?:type|text|write)\s+"((?:[^"\\]|\\.)*)"(?:\s*\(\s*delay\s+(\d+)\s*ms\s*\))?$/i;
   var RE_PRESS = /^(?:press|tap|key|send)\s+\[?([A-Za-z0-9_+;\-=,./`\[\]\\']+)\]?(?:\s*\(\s*hold\s+(\d+)\s*ms\s*\))?$/i;
   var RE_KEYDOWN = /^(?:keydown|hold(?:\s+key(?:\s+down)?)?)\s+\[?([A-Za-z0-9_;\-=,./`\[\]\\']+)\]?$/i;
   var RE_KEYUP = /^(?:keyup|release(?:\s+key(?:\s+up)?)?)\s+\[?([A-Za-z0-9_;\-=,./`\[\]\\']+)\]?$/i;
@@ -60,10 +87,24 @@
     var start = 0;
     var braceDepth = 0;
     var parenDepth = 0;
+    var inQuotes = false;
+    var escaped = false;
 
     for (var i = 0; i < expr.length; i++) {
       var ch = expr.charAt(i);
-      if (ch === '{') {
+      if (inQuotes) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inQuotes = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === '{') {
         braceDepth++;
       } else if (ch === '}') {
         if (braceDepth === 0) {
@@ -93,6 +134,9 @@
       }
     }
 
+    if (inQuotes) {
+      throw new Error('Unterminated string literal in expression.');
+    }
     if (braceDepth !== 0 || parenDepth !== 0) {
       throw new Error("Unbalanced braces '{ }' or parentheses '( )' in expression.");
     }
@@ -137,12 +181,41 @@
       }
       var inner = parseExpression(repMatch[2], depth + 1);
       var innerTotalMs = inner.totalMs * count;
+      var innerOps = count * Math.max(1, inner.totalOps);
+      if (innerOps > MAX_EXPANDED_OPS_PER_CYCLE) {
+        throw new Error('Expanded operations per cycle exceed the safety limit (' + MAX_EXPANDED_OPS_PER_CYCLE + ').');
+      }
       var innerSummary = inner.steps.map(function (s) { return s.title; }).join(' -> ');
       return {
         kind: 'REPEAT',
         title: 'Repeat ' + count + '\u00d7 { ' + innerSummary + ' }',
         meta: count + ' iterations \u00b7 ' + innerTotalMs + ' ms',
-        durationMs: innerTotalMs
+        durationMs: innerTotalMs,
+        nodes: 1 + inner.totalNodes,
+        ops: innerOps
+      };
+    }
+
+    var typeMatch = RE_TYPE.exec(stepStr);
+    if (typeMatch) {
+      var decoded = unescapeDslString(typeMatch[1]);
+      var charCount = Array.from(decoded).length;
+      if (!charCount) throw new Error('Type text cannot be empty.');
+      if (charCount > 500) throw new Error('Type text cannot exceed 500 characters.');
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(decoded)) {
+        throw new Error('Type text cannot contain control characters other than newline or tab.');
+      }
+      var charDelay = typeMatch[2] ? parseInt(typeMatch[2], 10) : 15;
+      if (charDelay > 5000) throw new Error('Typing delay cannot exceed 5,000ms.');
+      var preview = decoded.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t');
+      if (preview.length > 28) preview = preview.slice(0, 27) + '\u2026';
+      return {
+        kind: 'TYPE',
+        title: 'Type "' + preview + '"',
+        meta: charCount + ' ch \u00b7 ' + charDelay + 'ms',
+        durationMs: charCount * charDelay,
+        nodes: 1,
+        ops: Math.max(1, charCount)
       };
     }
 
@@ -241,24 +314,27 @@
     var scrollMatch = RE_SCROLL.exec(stepStr);
     if (scrollMatch) {
       var amt = 0;
+      var scrollDir = '';
       if (scrollMatch[3]) {
         amt = parseInt(scrollMatch[3], 10);
+        scrollDir = amt > 0 ? 'up' : 'down';
       } else {
-        var dir = (scrollMatch[1] || 'up').toLowerCase();
+        scrollDir = (scrollMatch[1] || 'up').toLowerCase();
         var mag = parseInt(scrollMatch[2], 10);
-        amt = (dir === 'down' || dir === 'left') ? -mag : mag;
+        amt = (scrollDir === 'down' || scrollDir === 'left') ? -mag : mag;
       }
       if (!amt || Math.abs(amt) > 1000) throw new Error('Scroll by 1 to 1,000 ticks.');
-      var direction = dir || (amt > 0 ? 'up' : 'down');
       return {
         kind: 'SCROLL',
-        title: 'Scroll ' + direction + ' ' + Math.abs(amt),
-        meta: (dir === 'left' || dir === 'right') ? 'Horizontal' : 'Vertical',
-        durationMs: 0
+        title: 'Scroll ' + scrollDir + ' ' + Math.abs(amt),
+        meta: (scrollDir === 'left' || scrollDir === 'right') ? 'Horizontal' : 'Vertical',
+        durationMs: 0,
+        nodes: 1,
+        ops: 1
       };
     }
 
-    return { kind: 'KEY', title: 'Press [' + keyCombo(stepStr, '') + ']', meta: '25ms hold', durationMs: 25 };
+    return { kind: 'KEY', title: 'Press [' + keyCombo(stepStr, '') + ']', meta: '25ms hold', durationMs: 25, nodes: 1, ops: 1 };
   }
 
   function parseExpression(expr, depth = 0) {
@@ -269,13 +345,23 @@
     }
     var steps = [];
     var totalMs = 0;
+    var totalNodes = 0;
+    var totalOps = 0;
     for (var i = 0; i < tokens.length; i++) {
       var step = parseSingleStep(tokens[i], depth);
       steps.push(step);
       totalMs += step.durationMs;
+      totalNodes += step.nodes || 1;
+      totalOps += step.ops || 1;
+      if (totalNodes > MAX_TOTAL_STEPS) {
+        throw new Error('Total step count exceeds the safety limit (' + MAX_TOTAL_STEPS + ').');
+      }
+      if (totalOps > MAX_EXPANDED_OPS_PER_CYCLE) {
+        throw new Error('Expanded operations per cycle exceed the safety limit (' + MAX_EXPANDED_OPS_PER_CYCLE + ').');
+      }
       if (!Number.isSafeInteger(totalMs)) throw new Error('Sequence is too long to preview.');
     }
-    return { steps: steps, totalMs: totalMs };
+    return { steps: steps, totalMs: totalMs, totalNodes: totalNodes, totalOps: totalOps };
   }
 
   if (typeof module !== 'undefined') module.exports = parseExpression;

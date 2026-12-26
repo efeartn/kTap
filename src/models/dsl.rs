@@ -6,8 +6,8 @@ use regex::Regex;
 
 use crate::models::action::{
     make_key_down, make_key_press, make_key_up, make_mouse_click, make_mouse_move,
-    make_mouse_scroll, make_repeat_block, make_wait, ActionType, ClickType, MacroAction,
-    MouseButton, MoveMode,
+    make_mouse_scroll, make_repeat_block, make_type_text, make_wait, ActionType, ClickType,
+    MacroAction, MouseButton, MoveMode,
 };
 use crate::models::keymap::{is_valid_key_combo, normalize_key_combo, resolve_single_key};
 
@@ -89,6 +89,54 @@ fn repeat_re() -> &'static Regex {
     })
 }
 
+fn type_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?is)^(?:type|text|write)\s+"(?P<text>(?:[^"\\]|\\.)*)"(?:\s*\(\s*delay\s+(?P<delay>\d+)\s*ms\s*\))?$"#,
+        )
+        .expect("valid type regex")
+    })
+}
+
+fn unescape_dsl_string(raw: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => {
+                return Err(format!(
+                    "Unsupported escape sequence '\\{other}' in Type string."
+                ))
+            }
+            None => return Err("Trailing backslash in Type string.".to_string()),
+        }
+    }
+    Ok(out)
+}
+
+fn escape_dsl_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 fn split_top_level_steps(expression: &str) -> Result<Vec<String>, String> {
     let bytes = expression.as_bytes();
     let n = bytes.len();
@@ -96,10 +144,28 @@ fn split_top_level_steps(expression: &str) -> Result<Vec<String>, String> {
     let mut start = 0usize;
     let mut brace_depth: usize = 0;
     let mut paren_depth: usize = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
     let mut i = 0usize;
 
     while i < n {
-        match bytes[i] {
+        let b = bytes[i];
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_quotes = true;
+                i += 1;
+            }
             b'{' => {
                 brace_depth += 1;
                 i += 1;
@@ -144,6 +210,9 @@ fn split_top_level_steps(expression: &str) -> Result<Vec<String>, String> {
         }
     }
 
+    if in_quotes {
+        return Err("Unterminated string literal in expression.".to_string());
+    }
     if brace_depth != 0 || paren_depth != 0 {
         return Err("Unbalanced braces '{ }' or parentheses '( )' in expression.".to_string());
     }
@@ -337,6 +406,18 @@ fn parse_single_step(step_str: &str, depth: usize) -> Result<MacroAction, String
         }
     }
 
+    // 7.5. Type Text literal
+    if let Some(caps) = type_re().captures(text) {
+        let decoded = unescape_dsl_string(&caps["text"])?;
+        let delay = caps
+            .name("delay")
+            .map(|m| m.as_str().parse::<i64>())
+            .transpose()
+            .map_err(|_| "Invalid typing delay duration.".to_string())?
+            .unwrap_or(15);
+        return make_type_text(&decoded, delay, "");
+    }
+
     // 8. Bare key shorthand
     if is_valid_key_combo(text) {
         let norm = normalize_key_combo(text)?;
@@ -452,6 +533,14 @@ pub fn format_action_to_dsl(action: &MacroAction) -> String {
                 .collect::<Vec<_>>()
                 .join(" -> ");
             format!("Repeat {} {{ {inner} }}", action.repeat_count)
+        }
+        ActionType::TypeText => {
+            let escaped = escape_dsl_string(&action.text);
+            if action.char_delay_ms != 15 {
+                format!("Type \"{escaped}\" (delay {}ms)", action.char_delay_ms)
+            } else {
+                format!("Type \"{escaped}\"")
+            }
         }
     }
 }

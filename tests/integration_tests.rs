@@ -19,7 +19,7 @@ use ktap::installer::{
 };
 use ktap::models::action::{
     make_key_down, make_key_press, make_mouse_click, make_mouse_scroll, make_repeat_block,
-    make_wait, ActionType, ClickType, MouseButton, MoveMode,
+    make_type_text, make_wait, ActionType, ClickType, MouseButton, MoveMode,
 };
 use ktap::models::dsl::{format_actions_to_dsl, parse_quick_expression};
 use ktap::models::keymap::{
@@ -46,10 +46,10 @@ use tempfile::TempDir;
 
 #[test]
 fn test_version_and_keymap_resolution() {
-    assert_eq!(VERSION, "1.2.0");
+    assert_eq!(VERSION, "1.3.0");
     assert_eq!(CODENAME, "");
-    assert_eq!(full_version_label(), "1.2.0");
-    assert_eq!(codename_for_version("v1.2.0"), None);
+    assert_eq!(full_version_label(), "1.3.0");
+    assert_eq!(codename_for_version("v1.3.0"), None);
     assert_eq!(codename_for_version("9.9.9"), None);
     for &(ver, name) in RELEASE_CODENAMES {
         assert_eq!(codename_for_version(ver), Some(name));
@@ -844,6 +844,86 @@ fn test_hotkey_chord_disambiguation_and_unconditional_panic() {
     // Pressing Shift+F12 still triggers panic unconditionally
     mgr.poll_once_with(|vk| vk == 0x10 || vk == 0x7B);
     assert_eq!(panic_hits.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn test_type_text_dsl_integrity_and_dry_run_execution() {
+    let expr = r#"Type "a->b, \"c\"" (delay 20ms) -> Press Enter"#;
+    let parsed = parse_quick_expression(expr).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].action_type, ActionType::TypeText);
+    assert_eq!(parsed[0].text, "a->b, \"c\"");
+    assert_eq!(parsed[0].char_delay_ms, 20);
+    assert_eq!(format_actions_to_dsl(&parsed), expr);
+
+    // Validation bounds
+    assert!(make_type_text("", 15, "").is_err());
+    assert!(make_type_text(&"a".repeat(501), 15, "").is_err());
+    assert!(make_type_text("bad\x07bell", 15, "").is_err());
+    assert!(make_type_text("ok", 5_001, "").is_err());
+    assert!(parse_quick_expression(r#"Type "unterminated"#).is_err());
+
+    // Signed envelope roundtrip + timing estimate
+    let mut profile = MacroProfile {
+        name: "Type Text Test".to_string(),
+        repeat_mode: RepeatMode::Count,
+        repeat_count: 1,
+        inter_cycle_delay_ms: 0,
+        actions: vec![make_type_text("Hi!", 10, "Greet").unwrap()],
+        ..Default::default()
+    };
+    assert_eq!(profile.total_cycle_wait_ms(), 30);
+    let env = build_signed_envelope(&mut profile).unwrap();
+    let bytes = serde_json::to_vec(&env).unwrap();
+    let (loaded, verified) = parse_and_verify_envelope(&bytes, true).unwrap();
+    assert!(verified);
+    assert_eq!(loaded.actions[0].text, "Hi!");
+    assert_eq!(loaded.actions[0].char_delay_ms, 10);
+
+    // Legacy non-TypeText action JSON omits text/char_delay_ms fields
+    let kp = make_key_press("E", 25, "").unwrap().to_json_value();
+    assert!(kp.get("text").is_none());
+    assert!(kp.get("char_delay_ms").is_none());
+
+    // DryRunBackend emits type_char events
+    let dry = Arc::new(DryRunBackend::default());
+    let exec = MacroExecutor::new(Arc::clone(&dry) as _, 0.0, None);
+    let telem = exec.run_blocking(profile).unwrap();
+    assert_eq!(telem.state, ExecutorState::Idle);
+    assert_eq!(telem.actions_executed, 1);
+    let typed: Vec<String> = dry
+        .events()
+        .into_iter()
+        .filter(|e| e.kind == "type_char")
+        .map(|e| e.target)
+        .collect();
+    assert_eq!(typed, vec!["H", "i", "!"]);
+}
+
+#[test]
+fn test_panic_abort_mid_hold_no_duplicate_key_up() {
+    let dry = Arc::new(DryRunBackend::default());
+    let exec = MacroExecutor::new(Arc::clone(&dry) as _, 1.0, None);
+    let profile = MacroProfile {
+        name: "Long Hold".to_string(),
+        repeat_mode: RepeatMode::Count,
+        repeat_count: 1,
+        inter_cycle_delay_ms: 0,
+        actions: vec![make_key_press("E", 5_000, "").unwrap()],
+        ..Default::default()
+    };
+    exec.start(profile).unwrap();
+    for _ in 0..50 {
+        if dry.events().iter().any(|e| e.kind == "key_down") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    exec.panic_abort(Duration::from_secs(2));
+    let events = dry.events();
+    let ups = events.iter().filter(|e| e.kind == "key_up").count();
+    assert_eq!(ups, 1, "expected single key_up on panic abort, got {ups}");
+    assert!(dry.held_keys().is_empty());
 }
 
 #[cfg(windows)]
