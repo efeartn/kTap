@@ -275,7 +275,7 @@ impl StepEditorState {
                 }
             }
             ActionType::TypeText => {
-                act.text = self.text.clone();
+                act.text = self.text.replace("\r\n", "\n").replace('\r', "\n");
                 let d = self.char_delay_ms_str.trim();
                 act.char_delay_ms = if d.is_empty() {
                     15
@@ -747,11 +747,32 @@ impl StepEditorState {
                                     }
                                     ActionType::TypeText => {
                                         ui.label(RichText::new("Text to Type:").color(TEXT_SECONDARY));
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.text)
-                                                .desired_width(240.0)
-                                                .hint_text("e.g. hello@example.com or /unstuck"),
-                                        );
+                                        ui.vertical(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::multiline(&mut self.text)
+                                                    .desired_width(240.0)
+                                                    .desired_rows(3)
+                                                    .hint_text("e.g. hello@example.com or multi-line text"),
+                                            );
+                                            let char_len = self
+                                                .text
+                                                .replace("\r\n", "\n")
+                                                .replace('\r', "\n")
+                                                .chars()
+                                                .count();
+                                            let count_col = if char_len > 500 {
+                                                ACCENT_DANGER
+                                            } else if char_len > 420 {
+                                                ACCENT_WARNING
+                                            } else {
+                                                TEXT_MUTED
+                                            };
+                                            ui.label(
+                                                RichText::new(format!("{char_len} / 500 chars"))
+                                                    .size(10.5)
+                                                    .color(count_col),
+                                            );
+                                        });
                                         ui.end_row();
 
                                         ui.label(

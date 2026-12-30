@@ -385,6 +385,94 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[cfg(target_os = "windows")]
+fn read_windows_uninstall_reg_sz(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
+    };
+
+    let subkey = to_wide_null(UNINSTALL_REG_SUBKEY);
+    let val_name = to_wide_null(name);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if rc != 0 || hkey.is_null() {
+        return None;
+    }
+
+    let mut reg_type: u32 = 0;
+    let mut byte_len: u32 = 0;
+    let probe = unsafe {
+        RegQueryValueExW(
+            hkey,
+            val_name.as_ptr(),
+            std::ptr::null(),
+            &mut reg_type,
+            std::ptr::null_mut(),
+            &mut byte_len,
+        )
+    };
+    if probe != 0 || reg_type != REG_SZ || byte_len == 0 || byte_len > 65_536 {
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        return None;
+    }
+
+    let word_len = (byte_len as usize).div_ceil(2);
+    let mut buf = vec![0u16; word_len];
+    let rc = unsafe {
+        RegQueryValueExW(
+            hkey,
+            val_name.as_ptr(),
+            std::ptr::null(),
+            &mut reg_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut byte_len,
+        )
+    };
+    unsafe {
+        RegCloseKey(hkey);
+    }
+    if rc != 0 || reg_type != REG_SZ {
+        return None;
+    }
+    let valid_words = (byte_len as usize) / 2;
+    let slice = &buf[..valid_words.min(buf.len())];
+    let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+    Some(String::from_utf16_lossy(&slice[..end]))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_uninstall_has_value(name: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+
+    let subkey = to_wide_null(UNINSTALL_REG_SUBKEY);
+    let val_name = to_wide_null(name);
+    let mut hkey: HKEY = std::ptr::null_mut();
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if rc != 0 || hkey.is_null() {
+        return false;
+    }
+    let mut reg_type: u32 = 0;
+    let mut byte_len: u32 = 0;
+    let probe = unsafe {
+        RegQueryValueExW(
+            hkey,
+            val_name.as_ptr(),
+            std::ptr::null(),
+            &mut reg_type,
+            std::ptr::null_mut(),
+            &mut byte_len,
+        )
+    };
+    unsafe {
+        RegCloseKey(hkey);
+    }
+    probe == 0
+}
+
 fn register_windows_uninstaller(target_dir: &Path, installed_exe: &Path) -> bool {
     if is_test_binary_env() {
         return false;
@@ -431,6 +519,7 @@ fn register_windows_uninstaller(target_dir: &Path, installed_exe: &Path) -> bool
 
         let exe_s = installed_exe.to_string_lossy();
         let dir_s = target_dir.to_string_lossy();
+        let install_date = chrono::Local::now().format("%Y%m%d").to_string();
         set_sz("DisplayName", "kTap");
         set_sz("DisplayVersion", VERSION);
         set_sz("Publisher", "kTap Open Source");
@@ -438,11 +527,16 @@ fn register_windows_uninstaller(target_dir: &Path, installed_exe: &Path) -> bool
         set_sz("HelpLink", "https://github.com/efeartn/kTap/issues");
         set_sz("DisplayIcon", &exe_s);
         set_sz("InstallLocation", &dir_s);
+        set_sz("InstallDate", &install_date);
         set_sz("UninstallString", &format!("\"{exe_s}\" --uninstall"));
         set_sz(
             "QuietUninstallString",
             &format!("\"{exe_s}\" --uninstall --silent"),
         );
+        if let Ok(meta) = std::fs::metadata(installed_exe) {
+            let kib = meta.len().div_ceil(1024).max(1) as u32;
+            set_dword("EstimatedSize", kib);
+        }
         set_dword("NoModify", 1);
         set_dword("NoRepair", 1);
         unsafe {
@@ -455,6 +549,85 @@ fn register_windows_uninstaller(target_dir: &Path, installed_exe: &Path) -> bool
         let _ = (target_dir, installed_exe);
         false
     }
+}
+
+/// Refresh `install_manifest.json` and Windows Uninstall registry metadata for an installed binary.
+/// Returns `true` if either the manifest or registry entry was updated.
+pub fn sync_installed_metadata(installed_exe: &Path) -> bool {
+    let Some(target_dir) = installed_exe.parent() else {
+        return false;
+    };
+    if is_protected_host_install_dir(target_dir) {
+        return false;
+    }
+
+    let manifest_path = target_dir.join("install_manifest.json");
+    let has_manifest = manifest_path.is_file();
+
+    #[cfg(target_os = "windows")]
+    let matches_windows_install = if !is_test_binary_env() {
+        let target_norm = canonical_or_norm(target_dir)
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let reg_loc_matches = read_windows_uninstall_reg_sz("InstallLocation").is_some_and(|loc| {
+            canonical_or_norm(Path::new(&loc))
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                == target_norm
+        });
+        let default_norm = canonical_or_norm(&get_default_install_dir())
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        reg_loc_matches
+            || (target_norm == default_norm
+                && read_windows_uninstall_reg_sz("DisplayVersion").is_some())
+    } else {
+        false
+    };
+    #[cfg(not(target_os = "windows"))]
+    let matches_windows_install = false;
+
+    if !has_manifest && !matches_windows_install {
+        return false;
+    }
+
+    let exe_s = installed_exe.to_string_lossy().to_string();
+    let mut updated = false;
+
+    if has_manifest {
+        if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+            if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&raw) {
+                let ver_ok = map.get("version").and_then(|v| v.as_str()) == Some(VERSION);
+                let exe_ok = map.get("installed_exe").and_then(|v| v.as_str()) == Some(&exe_s);
+                if !ver_ok || !exe_ok {
+                    map.insert("version".to_string(), json!(VERSION));
+                    map.insert("installed_exe".to_string(), json!(exe_s));
+                    if let Ok(mut text) =
+                        serde_json::to_string_pretty(&serde_json::Value::Object(map))
+                    {
+                        text.push('\n');
+                        if std::fs::write(&manifest_path, text).is_ok() {
+                            updated = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    if !is_test_binary_env() {
+        let ver_stale = read_windows_uninstall_reg_sz("DisplayVersion").as_deref() != Some(VERSION);
+        let icon_stale = read_windows_uninstall_reg_sz("DisplayIcon").as_deref() != Some(&exe_s);
+        let size_missing = !windows_uninstall_has_value("EstimatedSize");
+        if (ver_stale || icon_stale || size_missing)
+            && register_windows_uninstaller(target_dir, installed_exe)
+        {
+            updated = true;
+        }
+    }
+
+    updated
 }
 
 #[cfg(target_os = "windows")]

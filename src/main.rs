@@ -352,6 +352,10 @@ fn main() {
         std::process::exit(0);
     }
 
+    if let Ok(cur_exe) = std::env::current_exe() {
+        let _ = ktap::installer::sync_installed_metadata(&cur_exe);
+    }
+
     if let Err(e) = KTapApp::run() {
         eprintln!("kTap GUI Error: {e}");
         std::process::exit(1);

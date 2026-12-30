@@ -1116,6 +1116,8 @@ pub fn execute_windows_update_swap(
         let _ = std::fs::remove_file(source_exe);
     }
 
+    let _ = crate::installer::sync_installed_metadata(target_exe);
+
     if relaunch {
         let mut cmd = Command::new(target_exe);
         if let Some(work_dir) = target_exe.parent() {

@@ -779,36 +779,6 @@ impl KTapApp {
         }
     }
 
-    fn scale_wait_times(&mut self, factor: f64) {
-        if self.profile.actions.is_empty() {
-            return;
-        }
-        self.record_undo();
-        fn scale_list(actions: &mut [MacroAction], factor: f64) -> usize {
-            let mut count = 0;
-            for act in actions {
-                if act.action_type == ActionType::Wait {
-                    act.wait_ms =
-                        ((act.wait_ms as f64 * factor).round() as i64).clamp(5, 3_600_000);
-                    act.jitter_ms =
-                        ((act.jitter_ms as f64 * factor).round() as i64).clamp(0, 60_000);
-                    count += 1;
-                } else if act.action_type == ActionType::RepeatBlock {
-                    count += scale_list(&mut act.sub_actions, factor);
-                }
-            }
-            count
-        }
-        let n = scale_list(&mut self.profile.actions, factor);
-        self.on_sequence_mutated(true);
-        let desc = if factor < 1.0 {
-            "2x faster"
-        } else {
-            "0.5x slower"
-        };
-        self.log_event(&format!("Scaled {n} wait step(s) ({desc})."));
-    }
-
     fn run_security_audit(&mut self) {
         let report = audit_at_speed(&self.profile, self.speed);
         self.last_audit = report.clone();
@@ -1027,7 +997,7 @@ impl KTapApp {
     fn open_profile_dialog(&mut self) {
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Open kTap Macro Profile")
-            .add_filter("kTap / KeyForge Macro", &["json", "ktap", "kfmacro"])
+            .add_filter("kTap Macro Profile", &["json", "ktap", "kfmacro"])
             .pick_file()
         {
             if self.executor.is_running() {
@@ -1406,6 +1376,7 @@ impl KTapApp {
         if let Some(deadline) = self.window_pick_deadline {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.window_pick_deadline = None;
+                self.show_toast("Target window pick cancelled.", ToastLevel::Info, 2);
             } else if Instant::now() >= deadline {
                 self.window_pick_deadline = None;
                 match platform_get_active_window_title() {
@@ -1420,6 +1391,7 @@ impl KTapApp {
                             let capped: String = title.chars().take(120).collect();
                             self.target_window_str = capped.clone();
                             self.profile.target_window = Some(capped.clone());
+                            self.run_security_audit();
                             self.save_persistent_state();
                             self.log_event(&format!("Target locked to window: [{capped}]"));
                             self.show_toast(
@@ -2165,15 +2137,25 @@ impl KTapApp {
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             let ms = self.ss_interval_ms.max(25);
+                                            let eff_ms = self.speed.scale_ms(ms as f64).max(1.0);
+                                            let rate_per_sec = 1000.0 / eff_ms;
+                                            let label =
+                                                if (self.speed.multiplier() - 1.0).abs()
+                                                    > f64::EPSILON
+                                                {
+                                                    format!(
+                                                        "~{} ms ({rate_per_sec:.1} / sec)",
+                                                        eff_ms.round() as i64
+                                                    )
+                                                } else {
+                                                    format!("{ms} ms ({rate_per_sec:.1} / sec)")
+                                                };
                                             ui.label(
-                                                RichText::new(format!(
-                                                    "{ms} ms ({:.1} / sec)",
-                                                    1000.0 * self.speed.multiplier() / (ms as f64)
-                                                ))
-                                                .monospace()
-                                                .strong()
-                                                .size(12.5)
-                                                .color(ACCENT_PRIMARY),
+                                                RichText::new(label)
+                                                    .monospace()
+                                                    .strong()
+                                                    .size(12.5)
+                                                    .color(ACCENT_PRIMARY),
                                             );
                                         },
                                     );
@@ -2410,26 +2392,6 @@ impl KTapApp {
 
                         ui.add_space(8.0);
                         self.draw_primary_cta(ui, is_running, 40.0);
-                        ui.add_space(6.0);
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 32.0],
-                                egui::Button::new(
-                                    RichText::new(format!(
-                                        "Panic Stop ({})",
-                                        self.profile.panic_hotkey
-                                    ))
-                                    .strong()
-                                    .color(BTN_DANGER_SUBTLE_TEXT),
-                                )
-                                .fill(BTN_DANGER_SUBTLE)
-                                .stroke(Stroke::new(1.0_f32, BTN_DANGER_BORDER))
-                                .rounding(Rounding::same(8.0)),
-                            )
-                            .clicked()
-                        {
-                            self.trigger_panic_stop();
-                        }
 
                         ui.add_space(8.0);
                         card_frame().show(ui, |ui| {
@@ -2598,43 +2560,12 @@ impl KTapApp {
                                             {
                                                 self.target_window_str.clear();
                                                 self.profile.target_window = None;
+                                                self.run_security_audit();
                                                 self.save_persistent_state();
                                             }
                                         });
                                     });
                             });
-                        }
-
-                        ui.add_space(8.0);
-                        let (upd_lbl, upd_col) = if let Some(rel) =
-                            self.latest_release.as_ref().filter(|r| r.is_update_available)
-                        {
-                            (
-                                format!("Update v{} available \u{2014} Install", rel.version),
-                                ACCENT_SUCCESS,
-                            )
-                        } else {
-                            (
-                                format!("kTap {} \u{2022} Check Updates", full_version_label()),
-                                TEXT_SECONDARY,
-                            )
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(upd_lbl).size(11.5).color(upd_col))
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
-                            )
-                            .clicked()
-                        {
-                            self.update_dialog =
-                                Some(UpdateDialogState::new(self.latest_release.clone()));
-                        }
-                        if ui
-                            .checkbox(&mut self.check_updates_on_startup, "Check for updates on startup")
-                            .changed()
-                        {
-                            self.save_persistent_state();
                         }
                     });
                 },
@@ -2661,14 +2592,6 @@ impl KTapApp {
         } else {
             Self::status_badge_style(telem.state)
         }
-    }
-
-    fn has_wait_steps(actions: &[MacroAction]) -> bool {
-        actions.iter().any(|a| match a.action_type {
-            ActionType::Wait => true,
-            ActionType::RepeatBlock => Self::has_wait_steps(&a.sub_actions),
-            _ => false,
-        })
     }
 
     fn draw_playback_speed(&mut self, ui: &mut egui::Ui, is_running: bool) {
@@ -2886,6 +2809,7 @@ impl KTapApp {
                             self.sync_profile_settings_to_ui();
                             self.rebind_hotkeys();
                             self.on_sequence_mutated(true);
+                            self.save_persistent_state();
                             self.log_event(&format!(
                                 "Loaded preset profile: {}",
                                 self.profile.name
@@ -3232,29 +3156,30 @@ impl KTapApp {
                             (StepFilter::Mouse, "Mouse"),
                         ] {
                             let active = self.step_filter == flt;
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(lbl).size(11.5).color(if active {
-                                            TEXT_PRIMARY
-                                        } else {
-                                            TEXT_SECONDARY
-                                        }),
-                                    )
-                                    .fill(if active {
-                                        SEGMENT_ACTIVE
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    })
-                                    .stroke(if active {
-                                        Stroke::new(1.0_f32, BORDER_CONTROL)
-                                    } else {
-                                        Stroke::NONE
-                                    })
-                                    .rounding(Rounding::same(6.0)),
-                                )
-                                .clicked()
-                            {
+                            let btn = ui.add(
+                                egui::Button::new(RichText::new(lbl).size(11.5).color(if active {
+                                    TEXT_PRIMARY
+                                } else {
+                                    TEXT_SECONDARY
+                                }))
+                                .fill(if active {
+                                    SEGMENT_ACTIVE
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .stroke(if active {
+                                    Stroke::new(1.0_f32, BORDER_CONTROL)
+                                } else {
+                                    Stroke::NONE
+                                })
+                                .rounding(Rounding::same(6.0)),
+                            );
+                            let btn = if flt == StepFilter::Key {
+                                btn.on_hover_text("Filter Key & Type Text steps")
+                            } else {
+                                btn
+                            };
+                            if btn.clicked() {
                                 self.step_filter = flt;
                             }
                         }
@@ -3300,23 +3225,6 @@ impl KTapApp {
                     self.redo();
                 }
             });
-            let has_waits = Self::has_wait_steps(&self.profile.actions);
-            ui.add_enabled_ui(has_waits, |ui| {
-                if styled_button(ui, "Wait ÷2", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
-                    .on_hover_text("Halve all wait durations (2\u{00D7} faster)")
-                    .on_disabled_hover_text("Add a Wait step to scale timings")
-                    .clicked()
-                {
-                    self.scale_wait_times(0.5);
-                }
-                if styled_button(ui, "Wait ×2", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
-                    .on_hover_text("Double all wait durations (2\u{00D7} slower)")
-                    .on_disabled_hover_text("Add a Wait step to scale timings")
-                    .clicked()
-                {
-                    self.scale_wait_times(2.0);
-                }
-            });
             ui.add_enabled_ui(
                 self.cached_enabled_count < self.profile.actions.len(),
                 |ui| {
@@ -3342,22 +3250,6 @@ impl KTapApp {
                         a.enabled = false;
                     }
                     self.on_sequence_mutated(true);
-                }
-            });
-            ui.add_enabled_ui(self.profile.actions.len() >= 2, |ui| {
-                if styled_button(ui, "Flip", BTN_NEUTRAL, TEXT_SECONDARY, BORDER_SUBTLE)
-                    .on_hover_text("Reverse step sequence order")
-                    .clicked()
-                {
-                    self.record_undo();
-                    self.profile.actions.reverse();
-                    if let Some(idx) = self.selected_step_index {
-                        if idx < self.profile.actions.len() {
-                            self.selected_step_index = Some(self.profile.actions.len() - 1 - idx);
-                        }
-                    }
-                    self.on_sequence_mutated(true);
-                    self.log_event("Reversed step sequence order.");
                 }
             });
 
@@ -3484,6 +3376,7 @@ impl KTapApp {
                                 ),
                                 ("3\u{00D7} Repeat", "Repeat 3 { Press F -> Wait 120ms \u{00B1}15ms } -> Click"),
                                 ("Shift + Click", "KeyDown Shift -> Click -> Wait 100ms -> KeyUp Shift"),
+                                ("Type Text", "Type \"Hello, kTap!\" (delay 20ms) -> Press Enter"),
                             ] {
                                 if styled_button(
                                     ui,
@@ -4360,6 +4253,7 @@ impl KTapApp {
                                                 {
                                                     self.target_window_str.clear();
                                                     self.profile.target_window = None;
+                                                    self.run_security_audit();
                                                     self.save_persistent_state();
                                                 }
                                             });
@@ -4852,7 +4746,12 @@ impl eframe::App for KTapApp {
 
         // Software Update Modal
         if let Some(mut upd) = self.update_dialog.take() {
-            match upd.show(ctx) {
+            let prev_check_updates = self.check_updates_on_startup;
+            let action = upd.show(ctx, &mut self.check_updates_on_startup);
+            if self.check_updates_on_startup != prev_check_updates {
+                self.save_persistent_state();
+            }
+            match action {
                 UpdateDialogAction::Open => self.update_dialog = Some(upd),
                 UpdateDialogAction::Close => {}
                 UpdateDialogAction::Checked(rel) => {
@@ -5069,9 +4968,9 @@ impl KTapApp {
                             tag_name: format!("v{VERSION}"),
                             version: VERSION.to_string(),
                             name: full_version_label(),
-                            body: "Type text directly in macros, fixed live OS recording, faster polling, and shareable browser DSL playground links.".to_string(),
+                            body: "Windows Installed Apps version sync fix, streamlined Studio & Simple UI, multi-line Type Text editor with CRLF paste fix, and stability polish.".to_string(),
                             html_url: format!("https://github.com/efeartn/kTap/releases/tag/v{VERSION}"),
-                            published_at: "2026-12-26T00:00:00Z".to_string(),
+                            published_at: "2026-12-30T00:00:00Z".to_string(),
                             prerelease: false,
                             asset_name: Some("kTap-Windows-x64.exe".to_string()),
                             download_url: Some(format!("https://github.com/efeartn/kTap/releases/download/v{VERSION}/kTap-Windows-x64.exe")),

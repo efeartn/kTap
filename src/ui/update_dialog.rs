@@ -91,11 +91,11 @@ impl UpdateDialogState {
             .unwrap_or_default();
         if rel.is_update_available {
             self.status_title = format!("Update Available: {}{}", rel.version, rel_codename_suffix);
-            let sha_hint = rel
-                .sha256
-                .as_ref()
-                .map(|s| format!("SHA-256: {}...", &s[..16.min(s.len())]))
-                .unwrap_or_else(|| "SHA-256: not published".to_string());
+            let sha_hint = if rel.sha256.is_some() {
+                "SHA-256 verified"
+            } else {
+                "SHA-256: not published"
+            };
             let size_hint = rel
                 .asset_size
                 .map(|sz| format!("{:.1} MB", sz as f64 / (1024.0 * 1024.0)))
@@ -215,7 +215,11 @@ impl UpdateDialogState {
         }
     }
 
-    pub fn show(&mut self, ctx: &Context) -> UpdateDialogAction {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        check_updates_on_startup: &mut bool,
+    ) -> UpdateDialogAction {
         let mut action = UpdateDialogAction::Open;
 
         while let Ok(msg) = self.rx.try_recv() {
@@ -303,11 +307,19 @@ impl UpdateDialogState {
                         .strong()
                         .color(title_color),
                 );
-                ui.label(
+                let meta_resp = ui.label(
                     RichText::new(&self.meta_text)
                         .size(11.5)
                         .color(TEXT_SECONDARY),
                 );
+                if let Some(sha) = self
+                    .release
+                    .as_ref()
+                    .and_then(|r| r.sha256.as_deref())
+                    .filter(|s| !s.is_empty())
+                {
+                    meta_resp.on_hover_text(format!("SHA-256: {sha}"));
+                }
                 ui.add_space(8.0);
 
                 if !self.notes_text.is_empty() {
@@ -369,7 +381,9 @@ impl UpdateDialogState {
                         });
                 }
 
-                ui.add_space(10.0);
+                ui.add_space(8.0);
+                ui.checkbox(check_updates_on_startup, "Check for updates on startup");
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let check_lbl = if self.is_checking {
                         "Checking..."

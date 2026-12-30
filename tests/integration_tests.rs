@@ -46,10 +46,10 @@ use tempfile::TempDir;
 
 #[test]
 fn test_version_and_keymap_resolution() {
-    assert_eq!(VERSION, "1.3.0");
+    assert_eq!(VERSION, "1.4.0");
     assert_eq!(CODENAME, "");
-    assert_eq!(full_version_label(), "1.3.0");
-    assert_eq!(codename_for_version("v1.3.0"), None);
+    assert_eq!(full_version_label(), "1.4.0");
+    assert_eq!(codename_for_version("v1.4.0"), None);
     assert_eq!(codename_for_version("9.9.9"), None);
     for &(ver, name) in RELEASE_CODENAMES {
         assert_eq!(codename_for_version(ver), Some(name));
@@ -701,6 +701,43 @@ fn test_installer_host_protection_and_cli_binary() {
         install_keyforge(Some(&custom_dir), Some(&src_exe), false, false, false).unwrap();
     assert!(manifest.installed_exe.is_file());
     assert!(custom_dir.join("install_manifest.json").is_file());
+
+    // Simulate stale pre-update manifest (e.g. 1.0.0) and confirm sync_installed_metadata refreshes it
+    let manifest_path = custom_dir.join("install_manifest.json");
+    let stale_manifest = serde_json::json!({
+        "version": "1.0.0",
+        "installed_exe": manifest.installed_exe.to_string_lossy(),
+        "desktop_shortcut": "C:\\Users\\Example\\Desktop\\kTap.lnk",
+        "start_menu_shortcut": null,
+        "config_dir": "C:\\Users\\Example\\AppData\\Roaming\\kTap",
+    });
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&stale_manifest).unwrap(),
+    )
+    .unwrap();
+    assert!(ktap::installer::sync_installed_metadata(
+        &manifest.installed_exe
+    ));
+    let refreshed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    assert_eq!(refreshed["version"].as_str(), Some(VERSION));
+    assert_eq!(
+        refreshed["desktop_shortcut"].as_str(),
+        Some("C:\\Users\\Example\\Desktop\\kTap.lnk")
+    );
+    // Idempotent on second call
+    assert!(!ktap::installer::sync_installed_metadata(
+        &manifest.installed_exe
+    ));
+
+    // Portable directory without manifest must not be touched
+    let portable_dir = tmp.path().join("portable");
+    std::fs::create_dir_all(&portable_dir).unwrap();
+    let portable_exe = portable_dir.join("kTap-Windows-x64.exe");
+    std::fs::write(&portable_exe, b"MZ-PORTABLE").unwrap();
+    assert!(!ktap::installer::sync_installed_metadata(&portable_exe));
+    assert!(!portable_dir.join("install_manifest.json").exists());
 
     let res = uninstall_keyforge(Some(&custom_dir), false, false);
     assert!(!res.purged_user_data);

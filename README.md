@@ -150,7 +150,7 @@ Use **Playback Speed** in Simple mode or **Studio → Loop** to adjust a macro f
 
 - Speed scales waits, jitter, key and click holds, double-click gaps, and inter-cycle delays. The countdown and duration limit still use real time.
 - Choose a speed before starting playback. Stop the macro or cancel its countdown to change speed or switch between live input and Dry Run.
-- Speed applies to the current session. Opening a profile, switching presets, creating a new profile, or restarting kTap restores 1×. Saved step timings stay intact. **Wait ÷2** and **Wait ×2** edit the waits themselves.
+- Speed applies to the current session. Opening a profile, switching presets, creating a new profile, or restarting kTap restores 1×. Saved step timings stay intact.
 - Timing is approximate. OS scheduling, random variance and the minimum cycle interval can affect actual playback.
 
 [Try playback speed in your browser](https://efeartn.github.io/kTap/#dsl).

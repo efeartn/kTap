@@ -3,7 +3,7 @@
 
   var LATEST_DOWNLOAD_BASE = 'https://github.com/efeartn/kTap/releases/latest/download/';
   var navVersionEl = document.getElementById('nav-version');
-  var CURRENT_VERSION = navVersionEl ? navVersionEl.textContent : 'v1.3.0';
+  var CURRENT_VERSION = navVersionEl ? navVersionEl.textContent : 'v1.4.0';
 
   /* ------------------------------------------------------------------ *
    * 1. OS Auto-Detection & Hero CTA

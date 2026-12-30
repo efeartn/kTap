@@ -1,29 +1,18 @@
-# kTap 1.3.0
+# kTap 1.4.0
 
-Type text directly inside your macros with **`Type "..."`**, enjoy reliable multi-event live OS recording, faster background hotkey polling, and shareable browser DSL links.
+Fixes the Windows Installed Apps / Programs & Features version staying stuck on `1.0.0`, streamlines both Simple and Studio modes, and improves the `Type Text` editor.
 
-```sh
-ktap --expr 'Type "Hello, kTap!" (delay 20ms) -> Press Enter' --dry-run
-```
+## Fixes
 
-## New Features
+- **Windows Installed Apps version sync**: In-app updates now refresh `install_manifest.json` and the Windows Uninstall registry entry (`DisplayVersion`, `EstimatedSize`, `InstallDate`, and `DisplayIcon`). Installed builds also self-heal stale registry/manifest versions (such as `1.0.0`) automatically on launch, while portable executables leave the registry untouched.
+- **Multi-line `Type Text` paste on Windows**: Pasting text containing `\r\n` or `\r` line endings into the Step Inspector now normalizes cleanly to `\n` instead of failing control-character validation.
+- **Accurate scaled interval display**: Simple Mode's Key Repeater header now shows the effective interval when Playback Speed is changed from `1.00×`.
+- **Consistent preset & target-window state**: Switching presets from the Studio dropdown now persists immediately, clearing or locking a target window re-runs the security audit, and pressing `Esc` during target-window pick shows clear cancellation feedback.
 
-- **`Type Text` action (`ActionType::TypeText`)**: Add a **+ Type** step in Studio Mode, configure text (up to 500 characters) and per-character delay (`0–5000 ms`) in the Step Inspector, or write `Type "text" (delay 20ms)` in the Sequence DSL bar.
-  - Native UTF-16 Unicode injection on **Windows** (`KEYEVENTF_UNICODE`) and **macOS** (`CGEventKeyboardSetUnicodeString`), plus US-layout keystroke fallback on **Linux** (X11 & Wayland) and `DryRunBackend` simulation.
-  - Existing profiles remain 100% compatible — `text` and `char_delay_ms` are omitted from non-`TypeText` JSON payloads to preserve SHA-256 parity.
+## UI Polish & Cleanup
 
-## Fixes & Optimizations
-
-- **Live OS Recorder bug fix**: Fixed `feed_key_static` / `feed_mouse_static` accidentally constructing a temporary `MacroRecorder` whose `Drop` stopped recording after the very first captured event. Also added left-side modifier VK matching (`0xA2`, `0xA0`, `0xA4`) in `matches_ignored_combo`.
-- **No duplicate releases on Panic Abort**: `KeyPress` and `MouseClick` teardown now only releases keys/buttons that are still held after `panic_abort()`.
-- **Lower idle CPU & syscall overhead**:
-  - `GlobalHotkeyManager::poll_state_with` now uses a zero-allocation fast path when no hotkey bindings are pressed.
-  - Target-window checks pre-lowercase the filter once per run without per-step string allocations and pause mid-`TypeText` if focus leaves the target window.
-  - Linux Wayland `evdev` polling caches `CString` device paths across `EVDEV_SCAN_TTL`.
-
-## Website (`efeartn.github.io/kTap`)
-
-- Added **`Type "..."`** support and a **Type Text** template chip to the interactive DSL playground, plus a **Share Link** button that encodes `?dsl=...&speed=...#dsl`.
-- Fixed mobile lightbox image overflow inside `<dialog id="viewer">` and Mini-HUD enlargement scaling.
-- Hardened `docs/dsl.js` with quoted-string splitting, integer coordinate validation, `scroll` direction scoping, and complexity caps matching `validator.rs`.
-- Made the Hero demo steps clickable and added `prefers-reduced-motion` support.
+- **Streamlined Studio toolbar**: Removed the redundant `Wait ÷2`, `Wait ×2`, and `Flip` buttons in favor of non-destructive Playback Speed (`0.25×–4×`), giving the filter bar more room and preventing overflow at smaller window widths. Added a `Keys` tooltip noting it includes `Type Text` steps.
+- **Decluttered Simple Mode & unified update setting**: Removed the duplicate full-width `Panic Stop` button (always visible in the top bar) and redundant bottom update link. Moved **Check for updates on startup** into the **Software Update** modal so both Simple and Studio modes share it.
+- **Updated Studio templates**: Added a **`Type Text`** template chip matching the browser playground.
+- **Multi-line `Type Text` editor**: Replaced the single-line input in the Step Inspector with a 3-row text editor and live `N / 500 chars` counter.
+- **Cleaner labels**: Simplified the Software Update modal's SHA-256 summary (`SHA-256 verified`, with full digest on hover) and updated installer/dialog labels to remove outdated legacy branding.

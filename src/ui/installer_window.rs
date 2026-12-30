@@ -172,7 +172,7 @@ impl eframe::App for InstallerWindow {
                             format!("Uninstall kTap {ver}")
                         };
                         let subtitle = if self.mode == InstallerMode::Setup {
-                            "Install kTap on this computer while preserving & auto-migrating existing KeyForge configs"
+                            "Install kTap on this computer while preserving your saved macros and settings"
                         } else {
                             "Remove kTap binaries, shortcuts, and app registration"
                         };
